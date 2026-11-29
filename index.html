@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.415">
+  <meta name="lifetold-version" content="v7.419">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -3064,7 +3064,7 @@
         </div>
         <div id="landingAuthWait" role="status" aria-live="polite" style="display:none;align-items:center;gap:14px;background:var(--bg);border:2px solid var(--gold);border-radius:10px;padding:14px 16px;margin-bottom:16px;font-size:0.95rem;color:var(--text);line-height:1.5">
           <span class="lt-spin" aria-hidden="true"></span>
-          <span><b>Signing you in&#8230;</b><br>On some phones this takes up to 30 seconds. Please wait and do not tap anything. If it does not work we will tell you, and you can try again.</span>
+          <span><b>Signing you in&#8230;</b></span>
         </div>
         <div id="landingAuthError" style="display:none;font-size:0.82rem;color:#e07060;margin-bottom:12px;line-height:1.5"></div>
       </div>
@@ -5469,7 +5469,7 @@
   // ⚠️  DEPLOY_NOTES must reference APP_VERSION constant — never a hardcoded string
   // ⚠️  LAST STEP before presenting file: grep old version, confirm zero stale refs
   // ═══════════════════════════════════════════════════════════════════════════════
-  const APP_VERSION = 'v7.415';
+  const APP_VERSION = 'v7.419';
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -9431,12 +9431,31 @@
     if (_gsRes && _gsRes._timeout) {
       var _stN = _ltAuthTrouble('startup_timeout', 'getSession did not answer in 10s');
       try { await _ltAuthDiag('startup_timeout', _gsRes, _diagPre); } catch (e) {}
-      if (_stN >= 2) _ltAutoRepairAuth('startup timed out twice');
+      if (_stN >= 2) {
+        // AUTH-LOCK-04 (2026-11-29): prod phone 21:24:44 - two slow starts in 10 minutes triggered auto-repair, which wiped a login that had
+        // JUST succeeded (the code exchange finished at about :40) and reloaded to the 'We reset sign-in' page, so the person had to go round
+        // Google again. A slow start is not a broken sign-in, and wiping saved data cannot release a lock held by another page. So: never repair
+        // while another page holds the lock, and otherwise only if there is still no session 30 s later (the listener normally delivers it first).
+        if (_ltS().since) {
+          try { logActivity('auth_repair_skipped', 'startup timed out, but another page holds the auth lock; wiping sign-in cannot fix that', 'info', 'AUTH'); } catch (e) {}
+        } else {
+          setTimeout(function() {
+            if (currentUser) { try { logActivity('auth_repair_skipped', 'startup timed out, but the session arrived within 30 s', 'info', 'AUTH'); } catch (e) {} return; }
+            _ltAutoRepairAuth('startup timed out twice');
+          }, 30000);
+        }
+      }
     }
     // Just auto-repaired on this device? Say so (the page was reloaded clean).
     try {
       var _ra = +localStorage.getItem('lt_auth_repair_at') || 0;
-      if (_ra && Date.now() - _ra < 120000 && !initSession) showAuthError('We reset sign-in on this device. Please tap Sign in with Google to continue.');
+      // 2026-11-29 (prod phone: this notice showed while 'Signing you in...' was running and a few seconds later the sign-in worked): say it only when no sign-in is
+      // running or coming back (no ?code= in the address). A running sign-in tells the person what is happening itself and the notice would be wrong.
+      var _raBusy = false; try { _raBusy = !!_ltW().on || /[?&]code=/.test(window.location.search); } catch (e) {}
+      if (_ra && Date.now() - _ra < 120000 && !initSession) {
+        if (_raBusy) { try { logActivity('auth_repair_notice_skipped', 'a sign-in was running or returning, so the reset notice was not shown', 'info', 'AUTH'); } catch (e) {} }
+        else showAuthError('We reset sign-in on this device. Please tap Sign in with Google to continue.');
+      }
     } catch (e) {}
     // Coming back from Google: if it failed, say so (and clear the one-time leftovers) instead of
     // silently showing the sign-in page again.
@@ -9833,18 +9852,82 @@
         var err = new Error('Lock "' + name + '" is busy'); err.isAcquireTimeout = true; throw err;
       });
     }
+    _ltPagesInit();
+    // AUTH-LOCK-04 (2026-11-29): once ONE wait has timed out, another page is holding the lock (prod phone 2026-11-29: every load
+    // waited 5 s for initialize, 5 s for getSession and 5 s for the first listener call = 15 s, and the running app lost 5 s on
+    // every data call for minutes). Waiting again cannot help, so for the next 2 minutes each request only TRIES the lock: it gets
+    // it if it is free (and the stuck state ends), otherwise it carries on at once without waiting.
+    if (_ltS().since && Date.now() - _ltS().since < 120000) {
+      return navigator.locks.request(name, { mode: 'exclusive', ifAvailable: true }, async function(lock) {
+        if (lock) { _ltLockBack(name); return await fn(); }
+        _ltS().since = Date.now(); _ltS().skipped++;   // still held elsewhere: stay in this state, do not wait
+        return await fn();
+      });
+    }
     var ac = new AbortController(), acquired = false;
-    var waitMs = acquireTimeout > 0 ? Math.min(acquireTimeout, 5000) : 5000;
+    var waitMs = acquireTimeout > 0 ? Math.min(acquireTimeout, 3000) : 3000;   // was 5000: a real refresh in another tab takes well under 3 s
     var timer = setTimeout(function() { ac.abort(); }, waitMs);
     return navigator.locks.request(name, { signal: ac.signal }, function() {
       acquired = true; clearTimeout(timer); return fn();
     }).catch(function(e) {
       if (!acquired && e && e.name === 'AbortError') {      // never got the lock: carry on without it
-        try { logActivity('auth_lock_stolen', 'waited ' + waitMs + 'ms for ' + name, 'warn', 'AUTH'); notifyDev('warn', 'AUTH', 'Auth lock was held >' + waitMs + 'ms, continued without it (' + _ltAuthEnv() + ')'); } catch (_) {}
+        _ltS().since = Date.now(); _ltS().skipped = 0;
+        if (Date.now() - _ltS().loggedAt > 5000) {
+          _ltS().loggedAt = Date.now();
+          _ltLockWho(function(who) {
+            try { logActivity('auth_lock_stolen', 'waited ' + waitMs + 'ms for ' + name + ' | ' + who, 'warn', 'AUTH'); notifyDev('warn', 'AUTH', 'Auth lock was held >' + waitMs + 'ms, continued without it (' + _ltAuthEnv() + ') ' + who); } catch (_) {}
+          });
+        }
         return fn();
       }
       throw e;
     });
+  }
+  var _ltStuck;   // created on first use (init() runs before this line is reached, so no initializer here)
+  function _ltS() { return _ltStuck || (_ltStuck = { since: 0, skipped: 0, loggedAt: 0 }); }
+  function _ltLockBack(name) {
+    var s = _ltS();
+    if (!s.since) return;
+    var secs = Math.round((Date.now() - s.since) / 1000);
+    s.since = 0;
+    try { logActivity('auth_lock_recovered', 'free again; ' + s.skipped + ' call(s) went ahead without waiting; last busy ' + secs + 's ago', 'info', 'AUTH'); } catch (e) {}
+  }
+  // AUTH-LOCK-04: who holds it? Every page of the new build answers a ping on a BroadcastChannel. If the lock is held and NO other
+  // page answers, the holder is an old-build tab, a home screen copy of the app, or something that is not a page.
+  var _ltPagesCh, _ltPagesSeen;   // no initializers: _ltPagesInit() can run before this line is reached
+  function _ltPagesInit() {
+    try {
+      if (_ltPagesCh || typeof BroadcastChannel === 'undefined') return;
+      var id = Math.random().toString(36).slice(2, 8);
+      _ltPagesCh = new BroadcastChannel('lt-pages');
+      _ltPagesCh.onmessage = function(ev) {
+        try {
+          var m = ev && ev.data; if (!m) return;
+          if (m.t === 'ping') _ltPagesCh.postMessage({ t: 'pong', id: id, v: (typeof APP_VERSION !== 'undefined' ? APP_VERSION : '?'), age: Math.round(performance.now() / 1000), vis: document.visibilityState });
+          else if (m.t === 'pong') (_ltPagesSeen || (_ltPagesSeen = {}))[m.id] = m;
+        } catch (e) {}
+      };
+    } catch (e) {}
+  }
+  function _ltLockWho(cb) {
+    var out = { q: 'no query', p: 'no channel' }, left = 2;
+    function whoPartDone() { if (--left === 0) { try { cb('held/pending ' + out.q + ' | other new-build pages: ' + out.p); } catch (e) {} } }
+    try {
+      Promise.race([navigator.locks.query(), new Promise(function(r) { setTimeout(function() { r(null); }, 1500); })]).then(function(q) {
+        if (q) out.q = (q.held || []).length + '/' + (q.pending || []).length; whoPartDone();
+      }, function() { whoPartDone(); });
+    } catch (e) { whoPartDone(); }
+    try {
+      _ltPagesInit();
+      if (_ltPagesCh) {
+        _ltPagesSeen = {}; _ltPagesCh.postMessage({ t: 'ping' });
+        setTimeout(function() {
+          var ks = Object.keys(_ltPagesSeen);
+          out.p = ks.length ? ks.length + ' (' + ks.map(function(k) { var p = _ltPagesSeen[k]; return p.v + '/' + p.age + 's/' + p.vis; }).join(', ') + ')' : 'none';
+          whoPartDone();
+        }, 500);
+      } else whoPartDone();
+    } catch (e) { whoPartDone(); }
   }
   function _ltClearAuthStorage() {
     [localStorage, sessionStorage].forEach(function(st) {
