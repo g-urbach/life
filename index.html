@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.420">
+  <meta name="lifetold-version" content="v7.421">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -5469,7 +5469,7 @@
   // ⚠️  DEPLOY_NOTES must reference APP_VERSION constant — never a hardcoded string
   // ⚠️  LAST STEP before presenting file: grep old version, confirm zero stale refs
   // ═══════════════════════════════════════════════════════════════════════════════
-  const APP_VERSION = 'v7.420';
+  const APP_VERSION = 'v7.421';
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -13454,39 +13454,9 @@
   var _draftSaving         = false;  // debounce guard — prevent overlapping upserts
 
   async function draftSave() {
-    if (!currentUser) return;
-    if (_draftSaving) return;
-    if (_asOwns()) return;   // MEM-VERSIONS-01A: the entry itself is the saved copy now; a draft as well would be restored as a duplicate
-    var title  = document.getElementById('memTitle')  ? document.getElementById('memTitle').value  : '';
-    var answer = document.getElementById('memAnswer') ? document.getElementById('memAnswer').value : '';
-    // DRAFT-01 (2026-10-22): the empty-form check used to come BEFORE the "has the user typed" check, so on
-    // the Add Memory tab with an empty form this sent a DELETE to life_drafts every 3 seconds, forever (the
-    // endless 204s in the API logs). It could also delete a draft saved from another device before it was
-    // restored here. Now nothing is touched until this session has typed something, and an emptied form
-    // clears the saved draft once (then waits for the next typing).
-    if (!_userHasTyped) return;
-    if (!title.trim() && !answer.trim()) { _userHasTyped = false; draftClear(); return; }
-    var draft = {
-      title:         title,
-      answer:        answer,
-      chapter:       getFieldVal('recTagChapter', 'recTagChapterCustom'),
-      era:           getFieldVal('recTagYear',    'recTagYearCustom'),
-      date:          getFieldVal2('recTagDate'),
-      location:      getFieldVal2('recTagLocation'),
-      people:        getFieldVal2('recTagPeople'),
-      reference:     getFieldVal2('recTagRef'),
-      reference_url: getFieldVal2('recTagRefUrl'),
-      ts:            Date.now()
-    };
-    _draftSaving = true;
-    try {
-      await fetch(DB_URL.replace('/life_entries', '/life_drafts'), {
-        method: 'POST',
-        headers: { ...getAuthHeaders(), 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify({ user_id: currentUser.id, content: draft, updated_at: new Date().toISOString() })
-      });
-    } catch(e) { dbg('DRAFT', 'draftSave failed: ' + e); logActivity('draft_warn', String(e && e.message || e), 'warn', 'DRAFT'); }
-    _draftSaving = false;
+    // DRAFTS-GONE-01 (2026-11-30, owner: 'I do not like the idea of drafts any more. People can handle losing 3 words'): no draft row is written any more.
+    // A memory with a few words (or any title) is a real entry through autosave; under that nothing is kept. Old rows are still read once, by draftRestore.
+    // (The call sites stay: draftSave() is called from the AI fix and accept paths and is now a no-op.)
   }
 
   async function draftClear() {
@@ -13518,21 +13488,16 @@
         catch (pe) { logActivity('draft_warn', 'draft content is not JSON, left alone: ' + String(pe && pe.message || pe), 'warn', 'DRAFT'); return; }
       }
     } catch(e) { dbg('DRAFT', 'draftRestore fetch failed: ' + e); logActivity('draft_warn', String(e && e.message || e), 'warn', 'DRAFT'); return; }
-    // MEM-VERSIONS-01A (Helen): a marker row {entry_id} means that memory is already saved as an entry and was never finished.
-    // Put it back in the box and carry on saving it; if the entry is gone, drop the marker.
-    var _resumeId = null, _resumeUpd = null;
+    // AUTOSAVE-BLANK-01 (2026-11-30, owner on UAT: the toast 'Your memory is back. It was already saved.' made no sense and Add Memory showed the last memory instead of a blank
+    // box): a marker row {entry_id} means that memory is ALREADY saved as an entry (autosave) and was never finished with Save and close or New entry. Many people never tap those.
+    // It is in My Memories, so it is not put back in the box: Add Memory starts blank and no message is shown. The marker is only removed.
     if (d && d.entry_id) {
-      try {
-        var _er = await fetch(DB_URL + '?id=eq.' + encodeURIComponent(d.entry_id) + '&user_id=eq.' + currentUser.id
-          + '&select=id,title,answer,chapter,era,date,people,location,reference,reference_url,updated_at&limit=1', { headers: getAuthHeaders() });
-        var _en = (await _er.json() || [])[0];
-        if (!_en) { draftClear(); return; }
-        _resumeId = _en.id; _resumeUpd = _en.updated_at || null;
-        d = { title: _en.title || '', answer: _en.answer || '', chapter: _en.chapter, era: _en.era, date: _en.date,
-              people: _en.people, location: _en.location, reference: _en.reference, reference_url: _en.reference_url };
-      } catch (e) { logActivity('autosave_resume_failed', String(e && e.message || e), 'warn', 'MEM'); return; }
+      draftClear();
+      try { logActivity('autosave_marker_cleared', 'an unfinished memory is already in My Memories; Add Memory starts blank', 'info', 'MEM'); } catch (e) {}
+      return;
     }
-    if (!d || (!d.title && !d.answer)) { draftClear(); return; }
+    // DRAFTS-GONE-01: an old draft too small to be a memory (under 3 words / 15 characters and no title) is dropped, with no message and nothing put in the box
+    if (!d || !(_asEnough(d.answer) || _asTitleOk(d.title))) { draftClear(); return; }
     if (d.title  && document.getElementById('memTitle'))  document.getElementById('memTitle').value  = d.title;
     if (d.answer && document.getElementById('memAnswer')) document.getElementById('memAnswer').value = d.answer;
     restoreSelectOrCustom('recTagChapter', 'recTagChapterCustom', d.chapter);
@@ -13565,17 +13530,15 @@
       renderTagChipManager('recRefChips', items.map(function(i){ return i.label; }), 'references', 'rec', null);
     }
     memCheckButtons();
-    if (_resumeId) {
-      _as.id = _resumeId; _memEditEntryId = _resumeId; _userHasTyped = true; _as.upd = _resumeUpd;
-      try { _as.sig = _asBuild().sig; } catch (e) { logActivity('autosave_resume_failed', 'sig: ' + String(e && e.message || e), 'warn', 'MEM'); }
-      _asStatus('quiet');
-      toast('📝 Your memory is back. It was already saved.');
-      return;
-    }
     // MEM-VERSIONS-01A (Helen): a draft with a few words is saved as a real entry right now; the draft row is deleted only after that worked
     var _adopted = false;
-    try { if (_asEnough(d.answer)) _adopted = await memAutosaveAdopt('draft'); } catch (e) { logActivity('autosave_adopt_failed', String(e && e.message || e), 'warn', 'MEM'); }
-    toast(_adopted ? '📝 Your unsaved memory is back, and it is now saved' : '📝 Draft restored — your unsaved memory is back');
+    try { _adopted = await memAutosaveAdopt('draft'); } catch (e) { logActivity('autosave_adopt_failed', String(e && e.message || e), 'warn', 'MEM'); }
+    if (_adopted) {   // AUTOSAVE-BLANK-01: an old draft that is now saved as a memory is in My Memories; the box starts blank
+      try { memResetForm(); } catch (e) { logActivity('autosave_adopt_reset_failed', String(e && e.message || e), 'warn', 'MEM'); }
+      toast('📝 A memory you had not finished is now saved in My Memories');
+      return;
+    }
+    toast('📝 Draft restored — your unsaved memory is back');
   }
 
   // Helper: get value from a select+custom-input pair
@@ -13625,6 +13588,8 @@
     if (!a) return false;
     return a.split(/\s+/).filter(Boolean).length >= AS_MIN_WORDS || a.length >= AS_MIN_CHARS;
   }
+  // DRAFTS-GONE-01 (2026-11-30, owner): any title at all, however short, makes the memory a real entry (a title says the person means to keep it).
+  function _asTitleOk(title) { return String(title || '').trim().length > 0; }
   function _asOwns() { return !!(_as.id && _memEditEntryId === _as.id); }
 
   function _asStatus(kind) {
@@ -13691,8 +13656,8 @@
   }
 
   // The draft row (life_drafts, one per person) stops holding a COPY of the text once the entry exists. It only says which memory is unfinished,
-  // so that when the person comes back (any device) that memory is put back in the box and carries on saving. Save and close and New
-  // entry delete it (memResetForm calls draftClear). A person like Helen who rarely taps Save finds her words in the box, as she always did.
+  // (AUTOSAVE-BLANK-01 2026-11-30: it is no longer put back in the box on the next start; the next start only removes the marker, and the memory is in My Memories.)
+  // Save and close and New entry delete it (memResetForm calls draftClear).
   async function _asMarkDraft(eid) {
     try {
       var mres = await _asFetch(DB_URL.replace('/life_entries', '/life_drafts'),
@@ -13714,7 +13679,7 @@
     // an emptied box never overwrites the saved text with a placeholder; an empty memory is discarded on leaving (A4, memAutosaveTryDiscard)
     if (owns && !b.answer && !b.title) return 'same';
     var _hasMedia = (recPhotos.length + recAudios.length) > 0;   // A2: adding a photo or recording is enough to start the memory
-    if (!owns && !_hasMedia && (!_userHasTyped || !_asEnough(b.answer))) return 'short';
+    if (!owns && !_hasMedia && (!_userHasTyped || !(_asEnough(b.answer) || _asTitleOk(b.title)))) return 'short';
     if (!navigator.onLine) { _asFailed('offline'); return 'offline'; }
     var gen = _as.gen;
     _as.busy = true; _asStatus('saving');
@@ -13813,7 +13778,7 @@
         key = _as.id;
         item = { _method: 'PATCH', _url: DB_URL + '?id=eq.' + key + '&user_id=eq.' + currentUser.id, _entryId: key, data: _asPatchOf(b) };
       } else {
-        if (!_userHasTyped || !_asEnough(b.answer)) return;   // under the threshold nothing is kept, as before
+        if (!_userHasTyped || !(_asEnough(b.answer) || _asTitleOk(b.title))) return;   // under the threshold (and no title) nothing is kept
         key = 'new';
         var old = q.find(function(it) { return it._asSid === _asSid && it._asKey === 'new'; });
         item = { _method: 'POST', _url: DB_URL, data: _asRowOf(b, old && old.data && old.data.timestamp) };   // the first timestamp stays
@@ -13899,7 +13864,7 @@
   function _asAtRisk() {
     if (recPhotos.some(function(p) { return !p.entryId; }) || recAudios.some(function(a) { return !a.entryId; })) return true;
     if (_stagedVoiceArchives.some(function(t) { return t._st !== 'done'; })) return true;
-    return !!(_userHasTyped && _asEnough((document.getElementById('memAnswer') || {}).value));
+    return !!(_userHasTyped && (_asEnough((document.getElementById('memAnswer') || {}).value) || _asTitleOk((document.getElementById('memTitle') || {}).value)));
   }
   // Everything on screen is already saved (used by the update bar)
   function _asIsSafe() {
