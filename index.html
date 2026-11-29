@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.419">
+  <meta name="lifetold-version" content="v7.420">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -5469,7 +5469,7 @@
   // ⚠️  DEPLOY_NOTES must reference APP_VERSION constant — never a hardcoded string
   // ⚠️  LAST STEP before presenting file: grep old version, confirm zero stale refs
   // ═══════════════════════════════════════════════════════════════════════════════
-  const APP_VERSION = 'v7.419';
+  const APP_VERSION = 'v7.420';
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -9411,6 +9411,7 @@
       var _dnav = (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || null;
       _diagPre.nav = _dnav ? _dnav.type : null;
     } catch (e) {}
+    _ltRestoreVerifier(_diagPre);   // AUTH-VERIFIER-01: before createClient, so the library finds the key when it exchanges the code
 
     sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON, {
       // PKCE: OAuth redirect returns a single-use ?code= instead of putting
@@ -9471,6 +9472,7 @@
         var _rfN = _ltAuthTrouble('google_return_failed', _oErr ? String(_oErr).slice(0, 160) : 'code present but no session (exchange failed)');
         try { await _ltAuthDiag('google_return_failed', _gsRes, _diagPre); } catch (e) {}
         _ltClearAuthStorage();
+        try { localStorage.removeItem('lt_pkce_backup'); } catch (e) {}
         history.replaceState(null, '', window.location.pathname);
         _ltEndSignInWait('failed');   // AUTH-WAIT-01: sign-in is offered again now that this one has failed
         if (_rfN >= 2) _ltAutoRepairAuth('Google return failed twice');
@@ -9698,6 +9700,7 @@
     const on = !!currentUser;
     if (on) {
       _ltEndSignInWait('signed_in');   // AUTH-WAIT-01
+      try { localStorage.removeItem('lt_pkce_backup'); } catch (e) {}   // AUTH-VERIFIER-01: signed in, the copy is no longer needed
       document.getElementById('landingScreen').style.display = 'none';
       document.getElementById('appShell').style.display = 'block';
       document.getElementById('userStatus').textContent = '✓ ' + currentUser.email;
@@ -9934,16 +9937,48 @@
       try { Object.keys(st).forEach(function(k) { if (/^sb-.+-auth-token/.test(k)) st.removeItem(k); }); } catch (e) {}
     });
   }
+
+  // AUTH-VERIFIER-01 (2026-11-30): the return from Google arrived with ?code= but NO saved sign-in key (prod 09:13:48: verifier=false, keys=0, no /auth/v1 call at all,
+  // so nothing could be exchanged; the same signature as 2026-11-27 and 2026-11-28 rows). The auth library's _removeSession() deletes the key (and so does a failed
+  // refresh or a sign out in ANY other open tab of the site, which share localStorage), and the phone has several stale tabs (13 queued lock requests at 09:13:48).
+  // So: save our own copy under a key the library never touches, at the moment the sign-in starts, and put it back on the return if it has gone.
+  function _ltBackupVerifier() {
+    try {
+      var k = Object.keys(localStorage).filter(function(x) { return /^sb-.+-auth-token-code-verifier$/.test(x); })[0];
+      if (k) localStorage.setItem('lt_pkce_backup', JSON.stringify({ k: k, v: localStorage.getItem(k), t: Date.now() }));
+    } catch (e) {}
+  }
+  function _ltRestoreVerifier(pre) {   // returns nothing; logs what it did
+    try {
+      if (!pre || !pre.code || pre.verifier) return;
+      var bk = null; try { bk = JSON.parse(localStorage.getItem('lt_pkce_backup') || 'null'); } catch (e) {}
+      var age = bk && bk.t ? Math.round((Date.now() - bk.t) / 1000) : null;
+      if (bk && bk.k && bk.v && age != null && age < 600 && /^sb-.+-auth-token-code-verifier$/.test(bk.k)) {
+        localStorage.setItem(bk.k, bk.v);
+        pre.verifier = 'restored';
+        logActivity('auth_verifier_restored', 'the sign-in key was missing on the return from Google; put back the copy saved ' + age + 's earlier', 'warn', 'AUTH');
+      } else {
+        logActivity('auth_verifier_missing', bk ? ('no usable copy (saved ' + age + 's earlier)') : 'no copy was saved (this browser did not start the sign-in, or the copy was removed)', 'warn', 'AUTH');
+      }
+    } catch (e) {}
+  }
+  function _ltGoToProvider(r) {
+    var url = r && r.data && r.data.url;
+    if (!url) return { error: { message: 'no sign-in address came back' } };
+    _ltBackupVerifier();
+    window.location.assign(url);
+    return r;
+  }
   async function _ltOAuth(provider, redirectTo) {
     // SHARE-ID-1: redirectTo is optional. The app passes nothing (back to the bare app, as before); a share page passes
     // its own address with ?share=TOKEN so the person comes back to the same link and the app does not open.
-    var opts = { provider: provider, options: { redirectTo: redirectTo || (window.location.origin + window.location.pathname) } };
+    var opts = { provider: provider, options: { redirectTo: redirectTo || (window.location.origin + window.location.pathname), skipBrowserRedirect: true } };   // AUTH-VERIFIER-01: we do the redirect ourselves (_ltGoToProvider), after saving a copy of the sign-in key
     function limit(p, ms) {
       return Promise.race([p, new Promise(function(res) { setTimeout(function() { res({ error: { message: 'no answer after ' + ms + 'ms', _timeout: true } }); }, ms); })]);
     }
     var r;
     try { r = await limit(sb.auth.signInWithOAuth(opts), 7000); } catch (e) { r = { error: e }; try { logActivity('oauth_exception', provider + ' (try 1): ' + String((e && e.message) || e), 'warn', 'AUTH'); } catch (_) {} }
-    if (!r || !r.error) return r || {};
+    if (!r || !r.error) return _ltGoToProvider(r);
     logActivity('oauth_retry', provider + ': ' + String(r.error.message || r.error), 'warn', 'AUTH');
     try {   // second try: clean saved auth data + a fresh client that does not use the stuck one
       _ltClearAuthStorage();
@@ -9958,6 +9993,7 @@
     } else {
       logActivity('oauth_recovered', provider, 'warn', 'AUTH');
       notifyDev('warn', 'AUTH', 'Sign-in button was stuck; recovered by automatic retry (' + _ltAuthEnv() + ')');
+      return _ltGoToProvider(r);
     }
     return r || {};
   }
