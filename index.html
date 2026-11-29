@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.412">
+  <meta name="lifetold-version" content="v7.413">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -5452,7 +5452,7 @@
   // ⚠️  DEPLOY_NOTES must reference APP_VERSION constant — never a hardcoded string
   // ⚠️  LAST STEP before presenting file: grep old version, confirm zero stale refs
   // ═══════════════════════════════════════════════════════════════════════════════
-  const APP_VERSION = 'v7.412';
+  const APP_VERSION = 'v7.413';
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -11543,10 +11543,47 @@
   // agpSaveToEntry for why it's threaded this way rather than kept in
   // module state). Every other caller (the normal Save button,
   // memRetryDone) passes nothing, so this is a no-op for them.
+  // UAT 2026-11-29 (Save and close did not close, a second tap made two memories): Save and close is SINGLE-FLIGHT and shows that it is working.
+  // Before: nothing on screen changed while the save waited (up to 6 s for the voice correction, 8 s for autosave, 40 s for uploads), the button stayed live,
+  // and a second tap ran a second save at the same time. Now a tap while a save is running joins that save (no second copy) and the button says 'Saving...'.
+  // A caller with a Gethro conversation id waits for the running save and then runs its own.
+  var _memDoneInFlight = null, _memDoneSlowTimer = null;
+  // UAT 2026-11-29 (Save and close felt slow): how long each wait before the screen closes really took. Numbers only, never any text (PRV-13).
+  // voice_wait_ms = waiting for the full-recording transcription pass; flush_ms = autosave flush; save_ms = the final save request.
+  function _memDoneTiming(outcome, tm) {
+    logActivity('save_close_timing', JSON.stringify({ outcome: outcome, total_ms: Date.now() - tm.t0, voice_waited: tm.voiceWaited, voice_wait_ms: tm.voice,
+      mic_was_on: tm.micOn, flush_ms: tm.flush, save_ms: tm.save, words: tm.words, types: tm.types, turns: tm.turns, online: navigator.onLine }), 'info', 'MEM');
+  }
+  function _memDoneUi(on) {
+    if (_memDoneSlowTimer) { clearTimeout(_memDoneSlowTimer); _memDoneSlowTimer = null; }
+    var b = document.getElementById('memSaveNewBtn');
+    if (!b) return;
+    if (on) {
+      if (!b.dataset.label) b.dataset.label = b.textContent;
+      b.textContent = '⏳ Saving…'; b.setAttribute('aria-busy', 'true'); b.disabled = true;
+      _memDoneSlowTimer = setTimeout(function() { b.textContent = '⏳ Still saving… your words are safe'; }, 8000);
+    } else {
+      if (b.dataset.label) b.textContent = b.dataset.label;
+      b.removeAttribute('aria-busy'); b.disabled = false;
+    }
+  }
   async function memDone(agpConversationIdToCommit) {
+    if (typeof agpConversationIdToCommit !== 'string') agpConversationIdToCommit = undefined;
+    if (_memDoneInFlight) {
+      if (!agpConversationIdToCommit) return _memDoneInFlight;   // a second tap joins the save that is running
+      try { await _memDoneInFlight; } catch (e) { logActivity('save_close_join_failed', String(e && e.message || e), 'warn', 'MEM'); }   // the running save shows its own error
+    }
+    var p = _memDoneRun(agpConversationIdToCommit);
+    _memDoneInFlight = p;
+    _memDoneUi(true);
+    try { return await p; }
+    finally { if (_memDoneInFlight === p) _memDoneInFlight = null; _memDoneUi(false); }
+  }
+  async function _memDoneRun(agpConversationIdToCommit) {
     // 2026-11-03: the param is a conversation uuid string or nothing. If a handler is ever bound
     // straight to memDone again, the click Event must not be treated as an id.
     if (typeof agpConversationIdToCommit !== 'string') agpConversationIdToCommit = undefined;
+    var _tm = { t0: Date.now(), micOn: !!memMicActive, voiceWaited: false, voice: 0, flush: 0, save: 0, words: 0, types: '', turns: _stagedVoiceArchives.length };
     stopMemMic(); // stop any in-progress recording before saving
     memClearSaveError(); // clear any prior banner before attempting
     let savedId;
@@ -11558,6 +11595,7 @@
     const _memEditEntryIdBeforeSave = _memEditEntryId;
     var _asWasAutosaved = false;   // MEM-VERSIONS-01A: set after the flush below; autosaved memories are logged as new, not edit
     const _entryTypesBeforeSave = [];
+    _tm.words = _answerBeforeSave.split(/\s+/).filter(Boolean).length;
     if (_answerBeforeSave.trim()) _entryTypesBeforeSave.push('text');
     if (recPhotos.length)         _entryTypesBeforeSave.push('photo');
     if (recAudios.length)         _entryTypesBeforeSave.push('audio');
@@ -11566,6 +11604,7 @@
     // Without this, memResetForm() would wipe the textarea before _vaLcTryCorrect
     // resolved, and the correction was silently discarded every time.
     // 6s safety timeout — a slow transcription call should never block Save indefinitely.
+    var _tmV0 = Date.now(); _tm.voiceWaited = !!_vaLcFinalCorrectionPromise;
     if (_vaLcFinalCorrectionPromise) {
       try {
         await Promise.race([
@@ -11575,16 +11614,27 @@
       } catch(e) { /* correction failure never blocks save */ logActivity('va_lc_correction_race_failed', String(e && e.message || e), 'warn', 'VA_LC'); }
       _vaLcFinalCorrectionPromise = null;
     }
+    _tm.voice = Date.now() - _tmV0;
     try {
-      var _asFlushOk = true;
-      try { _asFlushOk = await memAutosaveFlush(8000, 40000); } catch (e) { logActivity('autosave_flush_failed', 'save and close: ' + String(e && e.message || e), 'warn', 'MEM'); }   // MEM-VERSIONS-01A: never make a second copy of a memory autosave already created
+      var _asFlushOk = true, _tmF0 = Date.now();
+      try { _asFlushOk = await memAutosaveFlush(20000, 40000); } catch (e) { logActivity('autosave_flush_failed', 'save and close: ' + String(e && e.message || e), 'warn', 'MEM'); }   // MEM-VERSIONS-01A: never make a second copy of a memory autosave already created
+      _tm.flush = Date.now() - _tmF0;
+      // UAT 2026-11-29: never add a second copy of a memory that autosave is still creating. The flush used to give up after 8 s (a create may take up to 15 s)
+      // and this function went on to insert its own row: two memories with the same words, the voice recordings on only one of them. If autosave is still
+      // busy and has no entry yet, stop here, keep everything on screen and ask for another tap; the next tap finds the entry and just finishes it.
+      if (!_asOwns() && _as.busy) {
+        logActivity('save_close_waiting_autosave', 'autosave is still creating the memory; no second copy inserted', 'warn', 'MEM');
+        _memDoneTiming('waiting_autosave', _tm);
+        memShowSaveError('Your memory is still being saved. Your words are safe. Please tap Save and close again in a moment.');
+        return;
+      }
       _asWasAutosaved = _asOwns();
       if (_asWasAutosaved && !agpConversationIdToCommit && await memAutosaveTryDiscard('save and close')) {   // A4: empty memory: nothing to finish
         toast('Nothing to save, so that memory was not kept');
         memResetForm();
         return;
       }
-      savedId = await memSaveCurrentEntry();
+      var _tmS0 = Date.now(); savedId = await memSaveCurrentEntry(); _tm.save = Date.now() - _tmS0;
     } catch(err) {
       dbgErr('MEM', 'memDone save failed:', err.message); notifyDev('error', 'MEM', String(err && err.message || err)); logActivity('mem_error', String(err && err.message || err), 'error', 'MEM');
       memShowSaveError('Your memory could not be saved — ' + (err.message || 'unknown error'));
@@ -11593,6 +11643,7 @@
     if (savedId === null) {
       // memSaveCurrentEntry returned null — a save error was already toasted internally.
       // Show the persistent banner so the user has clear options.
+      _memDoneTiming('save_failed', _tm);
       memShowSaveError('Your memory could not be saved');
       return; // preserve content
     }
@@ -11625,6 +11676,7 @@
     // memResetForm handles everything: title/answer, accordion, tags, media, mic, _memEditEntryId
     memResetForm();
     logActivity('entry_saved', 'type=' + (_entryTypesBeforeSave.join('+') || 'empty') + ', mode=' + ((_memEditEntryIdBeforeSave && !_asWasAutosaved) ? 'edit' : 'new'), 'info', 'DB');
+    _tm.types = _entryTypesBeforeSave.join('+') || 'empty'; _memDoneTiming('saved', _tm);
     featTrackSave();
     featCheckNudge();
     checkMilestones(); // UX-NEW-05: milestone celebration moments
@@ -11638,7 +11690,8 @@
   async function memNewEntry() {
     stopMemMic(); // stop any in-progress recording before starting a new entry
     // MEM-VERSIONS-01A: a memory autosave has already saved needs no warning; New entry finishes it exactly like Save and close
-    try { await memAutosaveFlush(8000, 40000); } catch (e) { logActivity('autosave_flush_failed', 'new entry: ' + String(e && e.message || e), 'warn', 'MEM'); }
+    try { await memAutosaveFlush(20000, 40000); } catch (e) { logActivity('autosave_flush_failed', 'new entry: ' + String(e && e.message || e), 'warn', 'MEM'); }
+    if (!_asOwns() && _as.busy) { toast('Your memory is still being saved. Please tap New entry again in a moment.', 5000); return; }   // UAT 2026-11-29: a reset now would leave the memory being created behind as a stray copy
     if (_asOwns()) {
       if (await memAutosaveTryDiscard('new entry')) { memResetForm(); var _nd = document.getElementById('memTitle'); if (_nd) _nd.focus(); return; }   // A4: nothing in it, so it is not kept
       await memDone();
@@ -28422,7 +28475,11 @@
     if (remaining.length < q.length) {
       var synced = q.length - remaining.length;
       toast(synced + ' offline change' + (synced === 1 ? '' : 's') + ' synced ✓');
-      if (!remaining.length) fetchEntries();
+      if (!remaining.length) {   // 2026-11-29: this called fetchEntries(), which has never existed (it threw after every successful sync, and at start-up logged offline_warn).
+        // Same fix as importResponse above: reload the entries, then redraw the list if it is showing.
+        try { await loadEntries(); if (document.getElementById('panel-entries') && document.getElementById('panel-entries').classList.contains('active')) renderReviewEntries(); }
+        catch (e) { logActivity('offline_warn', 'refresh after sync: ' + String(e && e.message || e), 'warn', 'OFFLINE'); }
+      }
     }
   }
   window.addEventListener('online', function() { setTimeout(_offlineQueueFlush, 1000); });
