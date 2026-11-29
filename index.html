@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.409">
+  <meta name="lifetold-version" content="v7.415">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -807,6 +807,23 @@
     @media (max-width: 700px) {
       header { padding: 8px 16px; gap: 8px; flex-wrap: nowrap; }
     }
+    /* 2026-11-29 (UAT: the Add Memory box changed size while scrolling, and Save and close should be on screen without scrolling):
+       on phones the Add Memory screen is exactly one screen tall. Everything keeps its natural size and the entry box takes ALL the space that is left,
+       so Save and close and New entry are always visible. The page height = the visible screen (dvh follows the browser bar sliding away) minus the UAT banner,
+       the sticky header and the padding that main (20 + 20) and body (60 here, for the tab bar) add. If a phone is so small that the box would drop under
+       110px, the page simply scrolls a little as before. The drag-to-resize grip is removed (a finger scrolling could catch it). The floating Ask Gethro
+       button is hidden on this screen: it sat on top of New entry, and this screen already has Gethro at the top. */
+    @media (max-width: 700px) {
+      #panel-memories.active { display: flex; flex-direction: column;
+        min-height: calc(100vh - var(--uat-banner-offset, 0px) - var(--header-height, 60px) - 100px);
+        min-height: calc(100dvh - var(--uat-banner-offset, 0px) - var(--header-height, 60px) - 100px); }
+      body:has(#panel-memories.active) { padding-bottom: 60px; }   /* the tab bar is about 57px; the usual 80px left a dead gap on this screen. 100 = main's 20 + 20 and this 60 */
+      #panel-memories > * { flex: 0 0 auto; }
+      #panel-memories > .mem-text-wrap { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 110px; }
+      #panel-memories #memAnswer { flex: 1 1 auto; height: auto; min-height: 110px !important; resize: none !important; box-sizing: border-box; }
+      body:has(#panel-memories.active) #askGethroFab { display: none !important; }
+    }
+    @media (pointer: coarse) { #panel-memories #memAnswer { resize: none !important; } }
     /* v7.258: Add Memory screen compacted on phones so Review / Save / New entry are not cut off. */
     @media (max-width: 700px) {
       #panel-memories > div { margin-bottom: 8px !important; }
@@ -815,7 +832,7 @@
       #panel-memories #memTitle { padding: 9px 14px !important; font-size: 1rem !important; }
       #panel-memories #memMicBtn { padding: 10px 16px !important; font-size: 1rem !important; }
       #panel-memories #memMicIcon { font-size: 1.2rem !important; }
-      #panel-memories #memAnswer { min-height: 104px !important; padding: 11px 14px !important; line-height: 1.5 !important; }
+      #panel-memories #memAnswer { min-height: 110px !important; padding: 11px 14px !important; line-height: 1.5 !important; }
       #panel-memories #memDetailsToggle { padding: 7px 12px !important; }
       #panel-memories .mem-action-btn { padding: 9px 14px !important; font-size: 0.95rem !important; }
       #panel-memories #memButtons > div { margin-bottom: 8px !important; }
@@ -2995,6 +3012,12 @@
   </div>
 </div>
 
+<style>
+  /* AUTH-WAIT-01: spinner for the Signing you in message */
+  @keyframes ltspin { to { transform: rotate(360deg); } }
+  .lt-spin { flex: 0 0 auto; width: 22px; height: 22px; border: 3px solid var(--gold); border-top-color: transparent; border-radius: 50%; animation: ltspin 0.9s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { .lt-spin { animation: none; border-top-color: var(--gold); } }
+</style>
 <div id="landingScreen">
   <div id="landingGiftTopBar" style="display:none;position:fixed;top:0;left:0;right:0;z-index:60;background:linear-gradient(90deg,#c9a45c,#e2c27d);color:#1a1409;padding:12px 16px;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;box-shadow:0 2px 12px rgba(0,0,0,0.35);font-family:'Lato',sans-serif">
     <span style="font-size:1.4rem;line-height:1">🎁</span>
@@ -3038,6 +3061,10 @@
         <div id="landingGiftBanner" style="display:none;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--gold);border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:0.85rem;color:var(--text);line-height:1.5">
           <span style="font-size:1.2rem;flex-shrink:0">🎁</span>
           <span><b>A year of Premium is waiting for you.</b> Sign in or create a free account to claim it.</span>
+        </div>
+        <div id="landingAuthWait" role="status" aria-live="polite" style="display:none;align-items:center;gap:14px;background:var(--bg);border:2px solid var(--gold);border-radius:10px;padding:14px 16px;margin-bottom:16px;font-size:0.95rem;color:var(--text);line-height:1.5">
+          <span class="lt-spin" aria-hidden="true"></span>
+          <span><b>Signing you in&#8230;</b><br>On some phones this takes up to 30 seconds. Please wait and do not tap anything. If it does not work we will tell you, and you can try again.</span>
         </div>
         <div id="landingAuthError" style="display:none;font-size:0.82rem;color:#e07060;margin-bottom:12px;line-height:1.5"></div>
       </div>
@@ -3257,7 +3284,7 @@
     </div>
 
     <!-- Memory text -->
-    <div style="position:relative;margin-bottom:16px">
+    <div class="mem-text-wrap" style="position:relative;margin-bottom:16px">
       <textarea id="memAnswer" placeholder="Or type your memory here..."
         spellcheck="true" lang="en-AU"
         style="width:100%;min-height:160px;padding:16px 18px;border:2px solid var(--border);border-radius:10px;font-family:'Lato',sans-serif;font-size:1.05rem;line-height:1.8;resize:vertical;background:var(--surface);color:var(--text);transition:border-color 0.2s"
@@ -3377,8 +3404,10 @@
           <button id="memCancelReviewBtn" style="display:none;font-size:0.7rem;padding:3px 10px;border-radius:6px;background:none;border:1px solid var(--border);color:var(--text-light);cursor:pointer;white-space:nowrap">✕ Cancel</button>
         </div>
       </div>
+      <!-- MEM-VERSIONS-01A: says in words whether the memory is saved (role switches to alert when it is not) -->
+      <div id="memSaveStatus" role="status" aria-live="polite" style="min-height:1.6em;font-size:0.95rem;color:var(--text-light);margin-bottom:8px"></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        <button class="btn btn-secondary mem-action-btn" id="memSaveNewBtn">✓ Save</button>
+        <button class="btn btn-secondary mem-action-btn" id="memSaveNewBtn">✓ Save and close</button>
         <button class="btn btn-ghost     mem-action-btn" id="memNewBtn">✚ New entry</button>
       </div>
       <!-- Hidden save button kept for programmatic use by autosave/AI flows -->
@@ -5440,7 +5469,7 @@
   // ⚠️  DEPLOY_NOTES must reference APP_VERSION constant — never a hardcoded string
   // ⚠️  LAST STEP before presenting file: grep old version, confirm zero stale refs
   // ═══════════════════════════════════════════════════════════════════════════════
-  const APP_VERSION = 'v7.409';
+  const APP_VERSION = 'v7.415';
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -5451,7 +5480,7 @@
   // file for the full explanation. Short version: single flat offset broke
   // once DEVX-01 added scattered DEVONLY spans; this table + resolver
   // replaces it. AUTO-PATCHED by the deployer every deploy — do not hand-edit.
-  const _LOG_LINE_OFFSET_TABLE = [{"maxLine":777,"offset":14313},{"maxLine":2110,"offset":14314},{"maxLine":2929,"offset":14315},{"maxLine":2984,"offset":14318},{"maxLine":3407,"offset":14319},{"maxLine":3587,"offset":14320},{"maxLine":5464,"offset":14321},{"maxLine":6090,"offset":14329},{"maxLine":6550,"offset":14339},{"maxLine":6562,"offset":14341},{"maxLine":7443,"offset":14342},{"maxLine":7728,"offset":14343},{"maxLine":8243,"offset":14344},{"maxLine":8658,"offset":14345},{"maxLine":9069,"offset":14346},{"maxLine":9849,"offset":14347},{"maxLine":11419,"offset":14349},{"maxLine":12700,"offset":14350},{"maxLine":12882,"offset":14351},{"maxLine":13598,"offset":14352},{"maxLine":13616,"offset":14354},{"maxLine":15447,"offset":14356},{"maxLine":16570,"offset":14357},{"maxLine":16572,"offset":14358},{"maxLine":17284,"offset":14359},{"maxLine":18161,"offset":14360},{"maxLine":20269,"offset":14363},{"maxLine":20586,"offset":14364},{"maxLine":20847,"offset":14365},{"maxLine":21442,"offset":14366},{"maxLine":21632,"offset":14367},{"maxLine":21835,"offset":14368},{"maxLine":22232,"offset":14369},{"maxLine":22474,"offset":14370},{"maxLine":23229,"offset":14371},{"maxLine":23269,"offset":14372},{"maxLine":23423,"offset":14373},{"maxLine":25277,"offset":14374},{"maxLine":25735,"offset":14375},{"maxLine":28588,"offset":14906},{"maxLine":30980,"offset":14907},{"maxLine":32122,"offset":14908},{"maxLine":34265,"offset":14910},{"maxLine":null,"offset":14911}];
+  const _LOG_LINE_OFFSET_TABLE = [{"maxLine":790,"offset":14656},{"maxLine":2123,"offset":14657},{"maxLine":2942,"offset":14658},{"maxLine":2997,"offset":14661},{"maxLine":3403,"offset":14662},{"maxLine":3583,"offset":14663},{"maxLine":5460,"offset":14664},{"maxLine":6086,"offset":14672},{"maxLine":6546,"offset":14682},{"maxLine":6558,"offset":14684},{"maxLine":7473,"offset":14685},{"maxLine":7758,"offset":14686},{"maxLine":8273,"offset":14687},{"maxLine":8688,"offset":14688},{"maxLine":9099,"offset":14689},{"maxLine":10057,"offset":14690},{"maxLine":11712,"offset":14692},{"maxLine":12994,"offset":14693},{"maxLine":13176,"offset":14694},{"maxLine":14329,"offset":14695},{"maxLine":14347,"offset":14697},{"maxLine":16183,"offset":14699},{"maxLine":17304,"offset":14700},{"maxLine":17306,"offset":14701},{"maxLine":18018,"offset":14702},{"maxLine":18895,"offset":14703},{"maxLine":21003,"offset":14706},{"maxLine":21320,"offset":14707},{"maxLine":21581,"offset":14708},{"maxLine":22176,"offset":14709},{"maxLine":22366,"offset":14710},{"maxLine":22569,"offset":14711},{"maxLine":22967,"offset":14712},{"maxLine":23209,"offset":14713},{"maxLine":23964,"offset":14714},{"maxLine":24004,"offset":14715},{"maxLine":24158,"offset":14716},{"maxLine":26012,"offset":14717},{"maxLine":26470,"offset":14718},{"maxLine":29384,"offset":15249},{"maxLine":31776,"offset":15250},{"maxLine":32918,"offset":15251},{"maxLine":35061,"offset":15253},{"maxLine":null,"offset":15254}];
   // Static — never needs to change; the deployer only ever rewrites the table above.
   function _resolveLogLineOffset(rawLine) {
     if (typeof _LOG_LINE_OFFSET_TABLE === 'undefined' || !_LOG_LINE_OFFSET_TABLE.length) return 7488; // last-resort fallback
@@ -9200,6 +9229,7 @@
 
   // ── Init ─────────────────────────────────────────────────────────
   async function init() {
+    try { window._ltInitT0 = performance.now(); } catch (e) {}   // AUTH-TIMELINE-01
     dbg('INIT', APP_VERSION + ' starting...');
     document.title = 'LifeTold ' + APP_VERSION;
     var lbl = document.getElementById('appVersionLabel');
@@ -9367,6 +9397,10 @@
     document.getElementById('landingScreen').style.display = 'block';
     document.getElementById('appShell').style.display = 'none';
 
+    // AUTH-WAIT-01: back from Google with a code? Say Signing you in straight away (before getSession, which can take 15 s on a phone)
+    // and block a second sign-in until this one has finished or failed.
+    try { _ltHookSignInPageShow(); if (new URLSearchParams(window.location.search).get('code')) _ltStartSignInWait('google_return'); } catch (e) {}
+
     // AUTH-DIAG-01: what the page looked like BEFORE the auth library ran (the library removes the sign-in verifier as it works).
     var _diagPre = {};
     try {
@@ -9402,7 +9436,7 @@
     // Just auto-repaired on this device? Say so (the page was reloaded clean).
     try {
       var _ra = +localStorage.getItem('lt_auth_repair_at') || 0;
-      if (_ra && Date.now() - _ra < 120000 && !initSession) showAuthError('We reset sign-in on this device. Please tap Continue with Google to continue.');
+      if (_ra && Date.now() - _ra < 120000 && !initSession) showAuthError('We reset sign-in on this device. Please tap Sign in with Google to continue.');
     } catch (e) {}
     // Coming back from Google: if it failed, say so (and clear the one-time leftovers) instead of
     // silently showing the sign-in page again.
@@ -9419,8 +9453,9 @@
         try { await _ltAuthDiag('google_return_failed', _gsRes, _diagPre); } catch (e) {}
         _ltClearAuthStorage();
         history.replaceState(null, '', window.location.pathname);
+        _ltEndSignInWait('failed');   // AUTH-WAIT-01: sign-in is offered again now that this one has failed
         if (_rfN >= 2) _ltAutoRepairAuth('Google return failed twice');
-        else showAuthError('Sign-in did not complete. Please tap Continue with Google to try again.');
+        else showAuthError('Sign-in did not complete. Please tap Sign in with Google to try again.');
       }
     } catch (e) {}
     if (initSession) {
@@ -9563,6 +9598,14 @@
         logActivity('user_updated', session.user.email, 'warn', 'AUTH');
       }
 
+      // AUTH-WAIT-01: the library has finished and there is no session although we were waiting for a sign-in to come back = it failed
+      // (the startup check skips this case when getSession timed out, because a slow answer is not a failure).
+      if (event === 'INITIAL_SESSION' && !session && _ltSignInWaiting()) {
+        _ltEndSignInWait('no_session');
+        try { history.replaceState(null, '', window.location.pathname); } catch (e) {}
+        try { showAuthError('Sign-in did not complete. Please tap Sign in with Google to try again.'); } catch (e) {}
+        try { logActivity('signin_return_empty', 'library finished the return with no session', 'warn', 'AUTH'); } catch (e) {}
+      }
       updateAuthUI();
       if (currentUser) {
         _appInitInProgress = true; // block re-entrant SIGNED_IN during async init (set NOW, before the deferred work below)
@@ -9598,6 +9641,7 @@
         // showReminder() removed v3.06 — rolling heading on Memories tab replaces it
         _startMemHeadingRotation();
         renderDashboard();
+        try { await _offlineQueueFlush(); } catch (e) { logActivity('offline_warn', 'start-up flush: ' + String(e && e.message || e), 'warn', 'OFFLINE'); }   // A5: words kept on this device by a page that was killed are sent first, so draftRestore shows the newest text
         draftRestore();
         _appInitInProgress = false;
         _shareImportSoon();   // FAM-29 step 4: a kept tree link is copied now (after onboarding for a new person)
@@ -9634,6 +9678,7 @@
   function updateAuthUI() {
     const on = !!currentUser;
     if (on) {
+      _ltEndSignInWait('signed_in');   // AUTH-WAIT-01
       document.getElementById('landingScreen').style.display = 'none';
       document.getElementById('appShell').style.display = 'block';
       document.getElementById('userStatus').textContent = '✓ ' + currentUser.email;
@@ -9655,6 +9700,63 @@
       _mpReviewDone = false; // re-check review flag on next sign-in
     }
     memCheckButtons();
+  }
+
+  // AUTH-WAIT-01 (2026-11-28): ONE 'signing in' state, so nobody can start a second sign-in while the first one is finishing.
+  // Prod 2026-11-28: the return from Google took about 15 s on the phone (the auth lock was held, see AUTH-LOCK-02 and AUTH-FIRSTTRY-01). Meanwhile the
+  // landing page showed again with a working sign-in button, the person tapped it, and the second sign-in replaced the first one's verifier, so the first
+  // exchange failed. Now: the button is disabled and says Signing you in, a message explains the wait, and sign-in is only offered again once this one has
+  // failed (or after 40 s). Success ends the state in updateAuthUI(); failure in the startup check or the listener below.
+  var _ltWaitState;   // created on first use, because init() runs before this line is reached
+  function _ltW() { return _ltWaitState || (_ltWaitState = { on: false, t0: 0, label: null, origLabel: null, timer: null, clicking: false, hooked: false }); }
+  function _ltSignInWaiting() { return _ltW().on; }
+  function _ltStartSignInWait(why) {
+    var w = _ltW();
+    if (w.on) return;
+    w.on = true; w.t0 = Date.now();
+    try {
+      var btn = document.getElementById('landingTopSignIn');
+      if (btn) { w.label = btn.innerHTML; btn.disabled = true; btn.textContent = 'Signing you in\u2026'; }
+      var er = document.getElementById('landingAuthError'); if (er) er.style.display = 'none';
+      var box = document.getElementById('landingAuthWait');
+      if (box) { box.style.display = 'flex'; try { box.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
+    } catch (e) {}
+    try { logActivity('signin_wait_started', String(why || ''), 'info', 'AUTH'); } catch (e) {}
+    w.timer = setTimeout(function() {
+      if (!_ltW().on) return;
+      _ltEndSignInWait('expired');
+      try { history.replaceState(null, '', window.location.pathname); } catch (e) {}
+      try { showAuthError('Sign-in is taking longer than it should. Please tap Sign in with Google to try again.'); } catch (e) {}
+    }, 40000);
+  }
+  function _ltEndSignInWait(outcome) {
+    var w = _ltW();
+    if (!w.on) return;
+    w.on = false;
+    try { clearTimeout(w.timer); } catch (e) {}
+    try {
+      var btn = document.getElementById('landingTopSignIn');
+      if (btn) { btn.disabled = false; if (w.label) btn.innerHTML = w.label; }
+      var box = document.getElementById('landingAuthWait'); if (box) box.style.display = 'none';
+    } catch (e) {}
+    // the log row also records how long the return really took on each phone
+    try { logActivity('signin_wait_ended', String(outcome || '') + ' after ' + Math.round((Date.now() - w.t0) / 1000) + 's ' + JSON.stringify(_ltTimeline()), outcome === 'signed_in' ? 'info' : 'warn', 'AUTH'); } catch (e) {}
+  }
+  // Back button from the Google page: the browser can restore this page as it was (button stuck on Redirecting...). Put it right.
+  function _ltHookSignInPageShow() {
+    var w = _ltW();
+    if (w.hooked) return;
+    w.hooked = true;
+    window.addEventListener('pageshow', function(e) {
+      try {
+        var s = _ltW();
+        if (e && e.persisted && s.clicking && !s.on) {
+          s.clicking = false;
+          var btn = document.getElementById('landingTopSignIn');
+          if (btn) { btn.disabled = false; if (s.origLabel) btn.innerHTML = s.origLabel; }
+        }
+      } catch (_) {}
+    });
   }
 
   function showAuthError(msg) {
@@ -9692,12 +9794,38 @@
         } else { d.locks = 'query timed out'; }
       } else { d.locks = 'not supported'; }
     } catch (e) { d.locks = 'query failed'; try { logActivity('auth_diag_locks_failed', String(e && e.message || e).slice(0, 120), 'warn', 'AUTH'); } catch (_) {} }
+    try { var _lo = _ltLockOwn; d.own = (_lo && _lo.n > 0) ? (_lo.n + 'x/' + Math.round((Date.now() - _lo.since) / 1000) + 's') : 'none'; d.pageAge = Math.round(performance.now() / 1000); d.tl = _ltTimeline(); } catch (e) {}
     var txt = JSON.stringify(d);
     try { logActivity('auth_diag', txt, 'warn', 'AUTH'); } catch (e) {}
     try { notifyDev('warn', 'AUTH', 'auth_diag ' + txt); } catch (e) {}
   }
 
+  // AUTH-LOCK-03 (2026-11-28): does THIS page hold the auth lock, and for how long? auth_diag shows it as own (none = the holder is another tab or
+  // window, which we cannot identify, otherwise count and seconds). Without this we cannot tell the page's own stall from another tab's.
+  // AUTH-TIMELINE-01: where do the seconds go? All times are ms since the page started loading (performance.now()).
+  // initAt = when init() began (a big page on a slow phone can spend seconds before any auth code runs); dcl and load = page ready;
+  // auth = every call to /auth/v1/ as name@start+duration (a slow token exchange shows here, a lock wait does not).
+  function _ltTimeline() {
+    var t = {};
+    try { t.initAt = Math.round(window._ltInitT0 || 0); } catch (e) {}
+    try { var nav = performance.getEntriesByType('navigation')[0]; if (nav) { t.dcl = Math.round(nav.domContentLoadedEventEnd); t.load = Math.round(nav.loadEventEnd); } } catch (e) {}
+    try {
+      var a = performance.getEntriesByType('resource').filter(function(r) { return /\/auth\/v1\//.test(r.name); }).slice(0, 4)
+        .map(function(r) { return String(r.name).replace(/^.*\/auth\/v1\//, '').split('?')[0] + '@' + Math.round(r.startTime) + '+' + Math.round(r.duration); });
+      if (a.length) t.auth = a;
+    } catch (e) {}
+    return t;
+  }
+  var _ltLockOwn;
+  function _ltOwnLock(fn) {
+    var o = _ltLockOwn || (_ltLockOwn = { n: 0, since: 0 });
+    return async function() {   // try/finally only: errors still reach the library exactly as before, nothing is swallowed
+      if (o.n++ === 0) o.since = Date.now();
+      try { return await fn(); } finally { o.n--; }
+    };
+  }
   function _ltAuthLock(name, acquireTimeout, fn) {
+    fn = _ltOwnLock(fn);
     if (!(typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request)) return fn();
     if (acquireTimeout === 0) {   // "try once, skip if busy" (background refresh tick) - same as the default
       return navigator.locks.request(name, { mode: 'exclusive', ifAvailable: true }, async function(lock) {
@@ -9817,7 +9945,10 @@
     // LANDING-UI-02: the top-bar Sign in button is the only sign-in button; it shows the progress and is restored on error.
     const btn = document.getElementById('landingTopSignIn');
     const _label = btn ? btn.innerHTML : 'Sign in with Google';   // LANDING-UI-03: innerHTML so the Google icon comes back
-    function _restoreBtn() { if (btn) { btn.disabled = false; btn.innerHTML = _label; } }
+    var _w = _ltW();
+    if (_w.on || _w.clicking) return;   // AUTH-WAIT-01: a sign-in is already running; a second one would replace the first one's verifier
+    _w.clicking = true; _w.origLabel = _label;
+    function _restoreBtn() { _ltW().clicking = false; if (btn) { btn.disabled = false; btn.innerHTML = _label; } }
     if (btn) { btn.disabled = true; btn.textContent = 'Redirecting\u2026'; }
     const _errEl = document.getElementById('landingAuthError');
     if (_errEl) _errEl.style.display = 'none';
@@ -10046,6 +10177,14 @@
     // (still signed in): the old code waited on sb.auth.signOut() with no limit, so one stuck auth call
     // (or any earlier line throwing) left the person signed in. Now: tidy-up can fail without blocking,
     // the Supabase call gets 4 seconds, and the local login is cleared by hand either way.
+    // MEM-VERSIONS-01A: save the last few words before anything is torn down. 3.5 s at most: sign out must still finish quickly.
+    try { await Promise.race([memAutosaveFlush(3000), new Promise(function(res) { setTimeout(res, 3500); })]); }
+    catch (e) { logActivity('autosave_flush_failed', 'sign out: ' + String(e && e.message || e), 'warn', 'MEM'); }
+    // MEM-VERSIONS-01A A5: sign out clears the local copy (SEC-11/B), so if the latest words could not be saved the person is told and can stay
+    try {
+      var _soRisk = _asOwns() ? !_asIsSafe() : _asAtRisk();
+      if (_soRisk && !confirm('Your latest words are not saved yet (no connection, or the save did not finish). If you sign out now they will be lost. Sign out anyway?')) { logActivity('sign_out_cancelled', 'unsaved memory', 'info', 'MEM'); return; }
+    } catch (e) { logActivity('autosave_flush_failed', 'sign out check: ' + String(e && e.message || e), 'warn', 'MEM'); }
     try {
     if (recActive) { recActive = false; stopListening(); }
     gethroCancel();
@@ -10562,7 +10701,11 @@
   // this function already calls it without a target, so it inherits the modal
   // automatically. The once-per-load guard below still applies to the modal too.
   var _ttsRateLimitToastShown = false;
+  // AGP-NET-01 (2026-11-29): 'too many at once' and 'burst' clear in seconds. They are not a quota, so they never open the upgrade modal and never
+  // use up the once-per-load slot (a real quota limit later in the session must still be shown). First seen on a new free account with a poor connection.
+  function _rlIsBusyReason(p) { return !!(p && (p.reason === 'too_many_in_flight' || p.reason === 'burst' || p.reason === 'action_burst')); }
   function _maybeShowTtsRateLimitToast(rlParsed) {
+    if (_rlIsBusyReason(rlParsed)) return;
     if (_ttsRateLimitToastShown) return;
     _ttsRateLimitToastShown = true;
     _showRateLimitPanel({
@@ -10602,11 +10745,22 @@
         // JWT verification ON — token sent as Authorization header (PRV-20: never in URL params).
         var ttsBody = { text: text };
         if (_cachedGethroVoiceId) ttsBody.voice_id = _cachedGethroVoiceId; // APP-53 Phase 3
-        var res = await fetch(_ttsUrlFor(_cachedGethroVoiceId), { // AZ-06: cloned voices route to Inworld
+        var _ttsReq = function() { return fetch(_ttsUrlFor(_cachedGethroVoiceId), { // AZ-06: cloned voices route to Inworld
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_ANON, 'Authorization': 'Bearer ' + freshToken },
           body: JSON.stringify(ttsBody)
-        });
+        }); };
+        var res = await _ttsReq();
+        // AGP-NET-01: 'too many at once' is a wait-a-moment. Wait what the server asks (at most 6 s) and ask once more, quietly. Still refused: the existing browser-voice fallback below.
+        if (res.status === 429) {
+          var _pk = null; try { _pk = await res.clone().json(); } catch (ePk) { /* not JSON: handled below like any other refusal */ }
+          if (_pk && _pk.reason === 'too_many_in_flight') {
+            var _bw = Math.min(Math.max(Number(_pk.retry_after_s) || 2, 1), 6);
+            logActivity('tts_busy_retry', 'wait=' + _bw + 's', 'info', 'TTS');
+            await new Promise(function(r) { setTimeout(r, _bw * 1000 + Math.floor(Math.random() * 300)); });
+            if (myGen === _gethroSpeakGen) res = await _ttsReq();
+          }
+        }
         dbg('TTS', 'TTS_PROXY status=' + res.status + ', type=' + res.headers.get('content-type'));
         if (!res.ok) {
           var errBody = '';
@@ -11214,6 +11368,7 @@
     if (name === 'story') { /* bookDetailsSection now permanently in Book tab — no conditional needed */ }
     if (name === 'entries')   { populateReviewFilter(_entriesChapterFilter); _entriesChapterFilter = null; renderReviewEntries(); }
     if (name !== 'entries') {
+      var _msb = document.getElementById('memSavedBanner'); if (_msb) _msb.remove();   // 2026-11-29: the 'Saved' banner only lives on My Memories
       // Clear Entries search when leaving the tab so stale Gethro filter_text
       // queries don't persist the next time the user opens Entries manually.
       var srchEl = document.getElementById('reviewSearch');
@@ -11236,7 +11391,7 @@
     if (name === 'story')    { renderBookDetails(); _storyLoadPrivacyFlag(); _scInit(); }
     // Autosave draft: start ticker when entering memories, stop when leaving
     if (name === 'memories') { draftStartTicker(); }
-    else                     { draftStopTicker();  }
+    else                     { draftStopTicker(); _asKick('leave'); }
   }
 
   // ── Memories tab ─────────────────────────────────────────────────
@@ -11311,8 +11466,9 @@
   }
 
   async function _commitAndApplyVoiceTurn(entryId, turn) {
-    if (!currentUser) return;
-    if (!turn || !turn.blob || turn.blob.size === 0) return;
+    // MEM-VERSIONS-01A A3 (2026-11-29): returns true when the turn is stored (or has nothing to store) and false when it failed, so the caller can keep a failed turn staged. Nothing else here changed.
+    if (!currentUser) return false;
+    if (!turn || !turn.blob || turn.blob.size === 0) return true;
     var ext = (turn.mime || '').includes('mp4') || (turn.mime || '').includes('m4a') ? 'm4a'
             : (turn.mime || '').includes('ogg') ? 'ogg' : 'webm';
 
@@ -11360,7 +11516,7 @@
     } catch(e) {
       dbgErr('VA', 'commit_voice_turn failed:', e.message);
       logActivity('voice_archive_error', 'entry=' + entryId + ' err=' + e.message, 'error', 'VA');
-      return; // no point attempting apply if the commit itself failed
+      return false; // no point attempting apply if the commit itself failed
     }
     dbg('VA', 'Turn committed — entry=' + entryId + ' turn_index=' + committed.turn_index + ' id=' + committed.id);
     logActivity('voice_archive_saved', 'entry=' + entryId + ' turn=' + committed.turn_index, 'info', 'VA');
@@ -11388,6 +11544,7 @@
       // _vaDefaultName's priority order below.
       client_committed_at: Date.now()
     });
+    return true;   // A3: stored
 
     // ── VA-LC Phase 4 (2026-08-31): apply_voice_transcript post-save fire REMOVED ──
     // VA-LC Phase 1 now handles live correction in the textarea before Save is
@@ -11404,20 +11561,68 @@
   // agpSaveToEntry for why it's threaded this way rather than kept in
   // module state). Every other caller (the normal Save button,
   // memRetryDone) passes nothing, so this is a no-op for them.
+  // UAT 2026-11-29 (Save and close did not close, a second tap made two memories): Save and close is SINGLE-FLIGHT and shows that it is working.
+  // Before: nothing on screen changed while the save waited (up to 6 s for the voice correction, 8 s for autosave, 40 s for uploads), the button stayed live,
+  // and a second tap ran a second save at the same time. Now a tap while a save is running joins that save (no second copy) and the button says 'Saving...'.
+  // A caller with a Gethro conversation id waits for the running save and then runs its own.
+  var _memDoneInFlight = null, _memDoneSlowTimer = null;
+  // UAT 2026-11-29 (Save and close felt slow): how long each wait before the screen closes really took. Numbers only, never any text (PRV-13).
+  // voice_wait_ms = waiting for the full-recording transcription pass; flush_ms = autosave flush; save_ms = the final save request.
+  function _memDoneTiming(outcome, tm) {
+    logActivity('save_close_timing', JSON.stringify({ outcome: outcome, total_ms: Date.now() - tm.t0, voice_waited: tm.voiceWaited, voice_wait_ms: tm.voice,
+      mic_was_on: tm.micOn, flush_ms: tm.flush, save_ms: tm.save, words: tm.words, types: tm.types, turns: tm.turns, online: navigator.onLine }), 'info', 'MEM');
+  }
+  function _memDoneUi(on) {
+    if (_memDoneSlowTimer) { clearTimeout(_memDoneSlowTimer); _memDoneSlowTimer = null; }
+    var b = document.getElementById('memSaveNewBtn');
+    if (!b) return;
+    if (on) {
+      if (!b.dataset.label) b.dataset.label = b.textContent;
+      b.textContent = '⏳ Saving…'; b.setAttribute('aria-busy', 'true'); b.disabled = true;
+      _memDoneSlowTimer = setTimeout(function() { b.textContent = '⏳ Still saving… your words are safe'; }, 8000);
+    } else {
+      if (b.dataset.label) b.textContent = b.dataset.label;
+      b.removeAttribute('aria-busy'); b.disabled = false;
+    }
+  }
   async function memDone(agpConversationIdToCommit) {
+    if (typeof agpConversationIdToCommit !== 'string') agpConversationIdToCommit = undefined;
+    if (_memDoneInFlight) {
+      if (!agpConversationIdToCommit) return _memDoneInFlight;   // a second tap joins the save that is running
+      try { await _memDoneInFlight; } catch (e) { logActivity('save_close_join_failed', String(e && e.message || e), 'warn', 'MEM'); }   // the running save shows its own error
+    }
+    var p = _memDoneRun(agpConversationIdToCommit);
+    _memDoneInFlight = p;
+    _memDoneUi(true);
+    try { return await p; }
+    finally { if (_memDoneInFlight === p) _memDoneInFlight = null; _memDoneUi(false); }
+  }
+  async function _memDoneRun(agpConversationIdToCommit) {
     // 2026-11-03: the param is a conversation uuid string or nothing. If a handler is ever bound
     // straight to memDone again, the click Event must not be treated as an id.
     if (typeof agpConversationIdToCommit !== 'string') agpConversationIdToCommit = undefined;
+    var _tm = { t0: Date.now(), micOn: !!memMicActive, voiceWaited: false, voice: 0, flush: 0, save: 0, words: 0, types: '', turns: _stagedVoiceArchives.length };
     stopMemMic(); // stop any in-progress recording before saving
     memClearSaveError(); // clear any prior banner before attempting
     let savedId;
+    // UAT 2026-11-29: tapping Save and close on an empty form is not an error. Say so kindly and stay on the form (nothing was typed, so nothing is lost).
+    // An autosaved memory that was emptied is handled further down (it is discarded with its own toast), so this only covers a form that never had an entry.
+    if (!agpConversationIdToCommit && !_asOwns() && !_as.busy && !_memEditEntryId) {
+      var _eT = ((document.getElementById('memTitle') || {}).value || '').trim(), _eA = ((document.getElementById('memAnswer') || {}).value || '').trim();
+      if (!_eT && !_eA && !recPhotos.length && !recAudios.length && !recVideos.length && !_stagedVoiceArchives.length && !_vaLcFinalCorrectionPromise && !memMicActive) {
+        toast('There is nothing to save yet. Type or speak your memory first.', 4000);
+        return;
+      }
+    }
     // Capture title/answer before saving (form may be reset after)
     const _titleBeforeSave = (document.getElementById('memTitle') || {}).value || '';
     const _answerBeforeSave = (document.getElementById('memAnswer') || {}).value || '';
     // ANALYTICS-02 (2): capture entry type + edit-vs-new before memResetForm clears
     // recPhotos/recAudios/_memEditEntryId — by the time we'd log post-reset, this is gone.
     const _memEditEntryIdBeforeSave = _memEditEntryId;
+    var _asWasAutosaved = false;   // MEM-VERSIONS-01A: set after the flush below; autosaved memories are logged as new, not edit
     const _entryTypesBeforeSave = [];
+    _tm.words = _answerBeforeSave.split(/\s+/).filter(Boolean).length;
     if (_answerBeforeSave.trim()) _entryTypesBeforeSave.push('text');
     if (recPhotos.length)         _entryTypesBeforeSave.push('photo');
     if (recAudios.length)         _entryTypesBeforeSave.push('audio');
@@ -11426,6 +11631,7 @@
     // Without this, memResetForm() would wipe the textarea before _vaLcTryCorrect
     // resolved, and the correction was silently discarded every time.
     // 6s safety timeout — a slow transcription call should never block Save indefinitely.
+    var _tmV0 = Date.now(); _tm.voiceWaited = !!_vaLcFinalCorrectionPromise;
     if (_vaLcFinalCorrectionPromise) {
       try {
         await Promise.race([
@@ -11435,8 +11641,27 @@
       } catch(e) { /* correction failure never blocks save */ logActivity('va_lc_correction_race_failed', String(e && e.message || e), 'warn', 'VA_LC'); }
       _vaLcFinalCorrectionPromise = null;
     }
+    _tm.voice = Date.now() - _tmV0;
     try {
-      savedId = await memSaveCurrentEntry();
+      var _asFlushOk = true, _tmF0 = Date.now();
+      try { _asFlushOk = await memAutosaveFlush(20000, 40000); } catch (e) { logActivity('autosave_flush_failed', 'save and close: ' + String(e && e.message || e), 'warn', 'MEM'); }   // MEM-VERSIONS-01A: never make a second copy of a memory autosave already created
+      _tm.flush = Date.now() - _tmF0;
+      // UAT 2026-11-29: never add a second copy of a memory that autosave is still creating. The flush used to give up after 8 s (a create may take up to 15 s)
+      // and this function went on to insert its own row: two memories with the same words, the voice recordings on only one of them. If autosave is still
+      // busy and has no entry yet, stop here, keep everything on screen and ask for another tap; the next tap finds the entry and just finishes it.
+      if (!_asOwns() && _as.busy) {
+        logActivity('save_close_waiting_autosave', 'autosave is still creating the memory; no second copy inserted', 'warn', 'MEM');
+        _memDoneTiming('waiting_autosave', _tm);
+        memShowSaveError('Your memory is still being saved. Your words are safe. Please tap Save and close again in a moment.');
+        return;
+      }
+      _asWasAutosaved = _asOwns();
+      if (_asWasAutosaved && !agpConversationIdToCommit && await memAutosaveTryDiscard('save and close')) {   // A4: empty memory: nothing to finish
+        toast('Nothing to save, so that memory was not kept');
+        memResetForm();
+        return;
+      }
+      var _tmS0 = Date.now(); savedId = await memSaveCurrentEntry(); _tm.save = Date.now() - _tmS0;
     } catch(err) {
       dbgErr('MEM', 'memDone save failed:', err.message); notifyDev('error', 'MEM', String(err && err.message || err)); logActivity('mem_error', String(err && err.message || err), 'error', 'MEM');
       memShowSaveError('Your memory could not be saved — ' + (err.message || 'unknown error'));
@@ -11445,6 +11670,7 @@
     if (savedId === null) {
       // memSaveCurrentEntry returned null — a save error was already toasted internally.
       // Show the persistent banner so the user has clear options.
+      _memDoneTiming('save_failed', _tm);
       memShowSaveError('Your memory could not be saved');
       return; // preserve content
     }
@@ -11457,21 +11683,9 @@
     // commits and applies independently — one slow/failed turn never blocks
     // or breaks the others, and none of this blocks the save UX.
     if (_stagedVoiceArchives.length && savedId && savedId !== 'offline') {
-      var _turnsToCommit = _stagedVoiceArchives.slice();
-      // BURST-FIX 2026-11-21: commit ONE turn at a time, in recorded order. They used to all fire at once
-      // (forEach), which with 8 staged turns tripped the server's 3-calls-at-once limit (5 refused, audio lost)
-      // and also made every turn read the same turn_index (the "counting race" noted in the commit code).
-      // Still fire-and-forget: Save does not wait for this chain, and one failed turn does not stop the next.
-      (async function _commitStagedTurnsInOrder() {
-        for (var _ti = 0; _ti < _turnsToCommit.length; _ti++) {
-          try {
-            await _commitAndApplyVoiceTurn(savedId, _turnsToCommit[_ti]);
-          } catch (e) {
-            dbgErr('VA', 'Voice turn commit/apply threw:', e.message);
-            logActivity('voice_commit_threw', 'entry=' + savedId + ' turn=' + (_ti + 1) + '/' + _turnsToCommit.length + ' err=' + String(e && e.message || e), 'error', 'VA');
-          }
-        }
-      })();
+      // MEM-VERSIONS-01A A3: most turns were already sent while the person was recording; this sends only the rest, through the same one-at-a-time chain
+      // (BURST-FIX 2026-11-21 still holds: recorded order, never overlapping). Still fire-and-forget: Save does not wait, and one failed turn does not stop the next.
+      _stagedVoiceArchives.filter(function(t) { return t._st !== 'done' && t._st !== 'queued'; }).forEach(function(t) { _asVoiceQueue(savedId, t); });
     }
     // ── APP-6x: link the Gethro conversation archive (if any) to this entry ──
     // Same fire-and-forget shape as the staged-voice-turn block above — the
@@ -11488,7 +11702,8 @@
     // ── Success: clear form ───────────────────────────────────────────
     // memResetForm handles everything: title/answer, accordion, tags, media, mic, _memEditEntryId
     memResetForm();
-    logActivity('entry_saved', 'type=' + (_entryTypesBeforeSave.join('+') || 'empty') + ', mode=' + (_memEditEntryIdBeforeSave ? 'edit' : 'new'), 'info', 'DB');
+    logActivity('entry_saved', 'type=' + (_entryTypesBeforeSave.join('+') || 'empty') + ', mode=' + ((_memEditEntryIdBeforeSave && !_asWasAutosaved) ? 'edit' : 'new'), 'info', 'DB');
+    _tm.types = _entryTypesBeforeSave.join('+') || 'empty'; _memDoneTiming('saved', _tm);
     featTrackSave();
     featCheckNudge();
     checkMilestones(); // UX-NEW-05: milestone celebration moments
@@ -11496,16 +11711,50 @@
     // something saved at all, and it's easy to miss during the panel
     // transition straight after a Gethro conversation save.
     toast('Memory saved ✓', 4500);
+    return { id: savedId };   // UAT 2026-11-29: lets the Save and close button open the Memories list on the new card
+  }
+
+  // Friendly in-page replacement for the browser confirm(): resolves true = start a new entry and lose the unsaved memory, false = keep writing.
+  function _memAskLoseIt() {
+    return new Promise(function(resolve) {
+      var ov = document.createElement('div');
+      ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:100000;display:flex;align-items:center;justify-content:center;padding:20px';
+      var box = document.createElement('div');
+      box.style.cssText = 'background:var(--surface,#fff);color:var(--text,#222);max-width:380px;width:100%;border-radius:14px;padding:22px 20px;box-shadow:0 10px 40px rgba(0,0,0,0.3)';
+      var h = document.createElement('p'); h.style.cssText = 'font-weight:700;font-size:1.05rem;margin:0 0 8px'; h.textContent = 'This memory is not saved yet';
+      var d = document.createElement('p'); d.style.cssText = 'font-size:0.9rem;line-height:1.55;margin:0 0 16px;color:var(--text-light)';
+      d.textContent = 'It could not be saved just now. If you start a new entry, what you wrote here will be lost.';
+      var row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
+      function done(v) { ov.remove(); resolve(v); }
+      var keep = document.createElement('button'); keep.type = 'button'; keep.className = 'btn btn-primary'; keep.textContent = 'Keep writing'; keep.addEventListener('click', function() { done(false); });
+      var lose = document.createElement('button'); lose.type = 'button'; lose.className = 'btn btn-ghost'; lose.textContent = 'Start new anyway'; lose.addEventListener('click', function() { done(true); });
+      row.appendChild(keep); row.appendChild(lose);
+      box.appendChild(h); box.appendChild(d); box.appendChild(row); ov.appendChild(box);
+      ov.addEventListener('click', function(e) { if (e.target === ov) done(false); });   // tapping outside = keep writing (the safe choice)
+      document.body.appendChild(ov); try { keep.focus(); } catch (e) {}
+    });
   }
 
   // ── New entry: warn if unsaved content, then clear ───────────────
-  function memNewEntry() {
+  async function memNewEntry() {
     stopMemMic(); // stop any in-progress recording before starting a new entry
+    // MEM-VERSIONS-01A: a memory autosave has already saved needs no warning; New entry finishes it exactly like Save and close
+    try { await memAutosaveFlush(20000, 40000); } catch (e) { logActivity('autosave_flush_failed', 'new entry: ' + String(e && e.message || e), 'warn', 'MEM'); }
+    if (!_asOwns() && _as.busy) { toast('Your memory is still being saved. Please tap New entry again in a moment.', 5000); return; }   // UAT 2026-11-29: a reset now would leave the memory being created behind as a stray copy
+    if (_asOwns()) {
+      if (await memAutosaveTryDiscard('new entry')) { memResetForm(); var _nd = document.getElementById('memTitle'); if (_nd) _nd.focus(); return; }   // A4: nothing in it, so it is not kept
+      await memDone();
+      var _nt = document.getElementById('memTitle'); if (_nt) _nt.focus();
+      return;
+    }
     var title  = (document.getElementById('memTitle')  || {}).value  || '';
     var answer = (document.getElementById('memAnswer') || {}).value  || '';
     // Only warn if the user has personally typed/spoken (not just AI-appended questions)
-    if (_userHasTyped && (title.trim() || answer.trim())) {
-      if (!confirm('You have unsaved text. Start a new entry and lose what is here?')) return;
+    // MEM-VERSIONS-01A A4: a few words under the autosave threshold are dropped without a pop-up (developer decision 2026-11-28).
+    // The pop-up stays ONLY where something real is not saved (autosave failed or offline): enough words, or a staged photo, recording or voice turn.
+    if (_asAtRisk()) {
+      if (!(await _memAskLoseIt())) return;   // 2026-11-29: an in-page message instead of the browser confirm() box (same rule, same two outcomes)
     }
     memResetForm(); // handles text, tags, accordion, media, draft, mic
     document.getElementById('memTitle').focus();
@@ -12745,6 +12994,7 @@
         recordedAt: new Date().toISOString()
       });
       dbg('VA', 'Phase 1: turn staged — ' + archived.blob.size + ' bytes (single-header archive), offset=' + _micPreRecordLength + ', recordedAt=' + _stagedVoiceArchives[_stagedVoiceArchives.length - 1].recordedAt + ', staged count=' + _stagedVoiceArchives.length);
+      try { _asVoiceSendStaged(); } catch (e) { logActivity('voice_early_commit_failed', 'stage hook: ' + String(e && e.message || e), 'warn', 'VA'); }   // MEM-VERSIONS-01A A3: the memory may already exist, so send this turn now
       // APP-59 Phase 2: advance the offset baseline for whatever comes
       // next — a Phase 2 auto-segment, or simply another manual take later
       // in the same session. Each turn's offset should point to where ITS
@@ -13065,6 +13315,7 @@
     populateTagDropdowns('rec');
     draftClear(); // draft saved — wipe the autosave
     memClearSaveError(); // clear any lingering error banner
+    _asReset();   // MEM-VERSIONS-01A: forget the autosaved entry (it stays saved), stop the timers, clear the status line
   }
 
   // ── Autosave draft ────────────────────────────────────────────────
@@ -13086,6 +13337,7 @@
   async function draftSave() {
     if (!currentUser) return;
     if (_draftSaving) return;
+    if (_asOwns()) return;   // MEM-VERSIONS-01A: the entry itself is the saved copy now; a draft as well would be restored as a duplicate
     var title  = document.getElementById('memTitle')  ? document.getElementById('memTitle').value  : '';
     var answer = document.getElementById('memAnswer') ? document.getElementById('memAnswer').value : '';
     // DRAFT-01 (2026-10-22): the empty-form check used to come BEFORE the "has the user typed" check, so on
@@ -13140,7 +13392,27 @@
       var rows = await res.json();
       if (!rows || !rows.length) return;
       d = rows[0].content;
+      // DRAFT-TYPE-01 (2026-11-28): the schema dump says life_drafts.content is TEXT (the comments say jsonb). PostgREST then returns the saved JSON as a STRING,
+      // so d.title and d.answer below were undefined and the draft was DELETED at the next start instead of restored. Read both shapes; an unreadable draft is left alone.
+      if (typeof d === 'string') {
+        try { d = JSON.parse(d); }
+        catch (pe) { logActivity('draft_warn', 'draft content is not JSON, left alone: ' + String(pe && pe.message || pe), 'warn', 'DRAFT'); return; }
+      }
     } catch(e) { dbg('DRAFT', 'draftRestore fetch failed: ' + e); logActivity('draft_warn', String(e && e.message || e), 'warn', 'DRAFT'); return; }
+    // MEM-VERSIONS-01A (Helen): a marker row {entry_id} means that memory is already saved as an entry and was never finished.
+    // Put it back in the box and carry on saving it; if the entry is gone, drop the marker.
+    var _resumeId = null, _resumeUpd = null;
+    if (d && d.entry_id) {
+      try {
+        var _er = await fetch(DB_URL + '?id=eq.' + encodeURIComponent(d.entry_id) + '&user_id=eq.' + currentUser.id
+          + '&select=id,title,answer,chapter,era,date,people,location,reference,reference_url,updated_at&limit=1', { headers: getAuthHeaders() });
+        var _en = (await _er.json() || [])[0];
+        if (!_en) { draftClear(); return; }
+        _resumeId = _en.id; _resumeUpd = _en.updated_at || null;
+        d = { title: _en.title || '', answer: _en.answer || '', chapter: _en.chapter, era: _en.era, date: _en.date,
+              people: _en.people, location: _en.location, reference: _en.reference, reference_url: _en.reference_url };
+      } catch (e) { logActivity('autosave_resume_failed', String(e && e.message || e), 'warn', 'MEM'); return; }
+    }
     if (!d || (!d.title && !d.answer)) { draftClear(); return; }
     if (d.title  && document.getElementById('memTitle'))  document.getElementById('memTitle').value  = d.title;
     if (d.answer && document.getElementById('memAnswer')) document.getElementById('memAnswer').value = d.answer;
@@ -13174,7 +13446,17 @@
       renderTagChipManager('recRefChips', items.map(function(i){ return i.label; }), 'references', 'rec', null);
     }
     memCheckButtons();
-    toast('📝 Draft restored — your unsaved memory is back');
+    if (_resumeId) {
+      _as.id = _resumeId; _memEditEntryId = _resumeId; _userHasTyped = true; _as.upd = _resumeUpd;
+      try { _as.sig = _asBuild().sig; } catch (e) { logActivity('autosave_resume_failed', 'sig: ' + String(e && e.message || e), 'warn', 'MEM'); }
+      _asStatus('quiet');
+      toast('📝 Your memory is back. It was already saved.');
+      return;
+    }
+    // MEM-VERSIONS-01A (Helen): a draft with a few words is saved as a real entry right now; the draft row is deleted only after that worked
+    var _adopted = false;
+    try { if (_asEnough(d.answer)) _adopted = await memAutosaveAdopt('draft'); } catch (e) { logActivity('autosave_adopt_failed', String(e && e.message || e), 'warn', 'MEM'); }
+    toast(_adopted ? '📝 Your unsaved memory is back, and it is now saved' : '📝 Draft restored — your unsaved memory is back');
   }
 
   // Helper: get value from a select+custom-input pair
@@ -13207,10 +13489,411 @@
     }
   }
 
+  // ── MEM-VERSIONS-01A step A1 (2026-11-28): autosave of a NEW memory ─────────────────────────────────────
+  // The memory becomes a real entry as soon as the person has typed or spoken a few words (AS_MIN_WORDS words or AS_MIN_CHARS
+  // characters) and every later change is saved to that same entry. Save and close then only FINISHES it (auto title, voice turns, photos,
+  // audio, milestones) through the existing edit-mode path of memSaveCurrentEntry. Memories opened for editing (Edit with Gethro) are NOT
+  // autosaved yet: there is no earlier version to go back to until slice B, so they still save only on Save and close.
+  // HELEN RULE: nothing here deletes a draft until the entry made from it exists, and an old draft is adopted as a real entry
+  // (memAutosaveAdopt, called by draftRestore). Under the threshold the old draft (life_drafts) keeps working exactly as before.
+  // No auth lock is used: getAuthHeaders() reads the cached token. Limits of A1 (fixed in A5): a retry only survives while the page is open.
+  var AS_MIN_WORDS = 3, AS_MIN_CHARS = 15;
+  var _as = { id: null, upd: null, localTimer: null, sig: '', people: '', timer: null, retryTimer: null, okTimer: null, busy: false, again: false, fails: 0, gen: 0, mediaChain: null };
+
+  function _asSleep(ms) { return new Promise(function(res) { setTimeout(res, ms); }); }
+  function _asEnough(answer) {
+    var a = String(answer || '').trim();
+    if (!a) return false;
+    return a.split(/\s+/).filter(Boolean).length >= AS_MIN_WORDS || a.length >= AS_MIN_CHARS;
+  }
+  function _asOwns() { return !!(_as.id && _memEditEntryId === _as.id); }
+
+  function _asStatus(kind) {
+    var el = document.getElementById('memSaveStatus');
+    if (!el) return;
+    if (_as.okTimer) { clearTimeout(_as.okTimer); _as.okTimer = null; }
+    var txt = '', warn = false;
+    if (kind === 'saving') txt = 'Saving\u2026';
+    else if (kind === 'saved') { txt = '\u2713 Saved just now'; _as.okTimer = setTimeout(function() { _asStatus('quiet'); }, 8000); }
+    else if (kind === 'quiet') txt = '\u2713 All changes saved';
+    else if (kind === 'failed') { txt = 'Not saved yet. Trying again\u2026'; warn = true; }
+    else if (kind === 'offline') { txt = 'No connection. Keep this page open and your words will be saved when it is back.'; warn = true; }
+    else if (kind === 'edit') txt = 'Your changes are saved when you tap Save and close.';
+    else if (kind === 'media') txt = 'Saving your photo or recording\u2026';
+    else if (kind === 'voicePending') { txt = 'Your voice recording is not saved yet. Save and close will try again.'; warn = true; }
+    else if (kind === 'mediaPending') { txt = 'Your photo or recording is not saved yet. Save and close will try again.'; warn = true; }
+    el.textContent = txt;
+    el.style.color = warn ? '#c0392b' : 'var(--text-light)';
+    el.style.fontWeight = warn ? '700' : '400';
+    el.setAttribute('role', warn ? 'alert' : 'status');
+  }
+
+  function _asBuild() {
+    var r = memReadEntry();
+    var tags = r.title ? Object.assign({}, r.tags, { title: r.title }) : r.tags;
+    var fullTags = applyMemorySaveDefaults(tags, r.answer);   // the same defaults Save and close applies
+    return { title: r.title, answer: r.answer, fullTags: fullTags, text: r.answer || (r.title ? '(see title)' : 'Photo entry'),
+             sig: JSON.stringify([r.title, r.answer, r.tags]) };
+  }
+  function _asPatchOf(b) {   // the same fields the edit path of memSaveCurrentEntry sends
+    var t = b.fullTags;
+    return { answer: b.text, title: t.title || null, category: t.chapter || 'Unspecified', chapter: t.chapter || null,
+             location: t.location || null, people: t.people || null, era: t.year || null,
+             reference: t.reference || null, reference_url: t.reference_url || null, date: t.date || t.year || null };
+  }
+  async function _asFetch(url, opts, keepalive) {   // 15 s limit so a stuck request can never hang Save and close or sign out
+    var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+    var to = ctl ? setTimeout(function() { ctl.abort(); }, 15000) : null;
+    try {
+      var o = Object.assign({}, opts);
+      if (ctl) o.signal = ctl.signal;
+      if (keepalive) o.keepalive = true;
+      return await fetch(url, o);
+    } finally { if (to) clearTimeout(to); }
+  }
+  function _asRowOf(b, ts) {   // the row a new memory is created with (also what the local copy keeps, A5)
+    var t = b.fullTags;
+    var q = recCurQuestion ? (String(recCurQuestion).replace(/\s*\[tags: .+?\]/, '').trim() || null) : null;
+    return { user_id: currentUser.id, category: t.chapter || 'Unspecified', answer: b.text.trim(), question: q,
+                timestamp: ts || new Date().toISOString(), photo_url: null, photo_ai_description: null, audio_url: null,
+                era: t.year || null, location: t.location || null, people: t.people || null,
+                reference: t.reference || null, reference_url: t.reference_url || null,
+                chapter: t.chapter || null, title: t.title || null, date: t.date || t.year || null, parent_entry_id: null };
+  }
+  async function _asCreate(b) {
+    var row = _asRowOf(b);
+    var res = await _asFetch(DB_URL, { method: 'POST', headers: Object.assign({}, getAuthHeaders(), { 'Prefer': 'return=representation' }), body: JSON.stringify(row) }, false);
+    if (!res.ok) { var et = await res.text(); throw new Error('create ' + res.status + ' ' + String(et).slice(0, 120)); }
+    var saved = await res.json();
+    if (!saved || !saved[0] || !saved[0].id) throw new Error('create returned no id');
+    entries.push(Object.assign({}, row, saved[0])); _invalidateSortCache();
+    _asCreate.lastUpd = saved[0].updated_at || null;   // A5: the server version this page last saw (a conditional write needs it)
+    return saved[0].id;
+  }
+
+  // The draft row (life_drafts, one per person) stops holding a COPY of the text once the entry exists. It only says which memory is unfinished,
+  // so that when the person comes back (any device) that memory is put back in the box and carries on saving. Save and close and New
+  // entry delete it (memResetForm calls draftClear). A person like Helen who rarely taps Save finds her words in the box, as she always did.
+  async function _asMarkDraft(eid) {
+    try {
+      var mres = await _asFetch(DB_URL.replace('/life_entries', '/life_drafts'),
+        { method: 'POST', headers: Object.assign({}, getAuthHeaders(), { 'Prefer': 'resolution=merge-duplicates,return=minimal' }),
+          body: JSON.stringify({ user_id: currentUser.id, content: { entry_id: eid, ts: Date.now() }, updated_at: new Date().toISOString() }) }, false);
+      if (!mres.ok) { logActivity('autosave_marker_failed', 'status ' + mres.status, 'warn', 'MEM'); draftClear(); }   // no marker: remove the old text draft so it is not adopted a second time
+    } catch (e) { logActivity('autosave_marker_failed', String(e && e.message || e), 'warn', 'MEM'); }
+  }
+
+  // Returns: saved | same | short | skip | busy | offline | failed
+  async function memAutosaveRun(reason) {
+    if (!currentUser) return 'skip';
+    if (_memEditEntryId && _memEditEntryId !== _as.id) { _asStatus('edit'); return 'skip'; }   // editing an older memory: not autosaved until slice B
+    if (_as.busy) { _as.again = true; return 'busy'; }
+    var b;
+    try { b = _asBuild(); } catch (e) { logActivity('autosave_build_failed', String(e && e.message || e), 'warn', 'MEM'); return 'skip'; }
+    var owns = _asOwns();
+    if (owns && b.sig === _as.sig) return 'same';
+    // an emptied box never overwrites the saved text with a placeholder; an empty memory is discarded on leaving (A4, memAutosaveTryDiscard)
+    if (owns && !b.answer && !b.title) return 'same';
+    var _hasMedia = (recPhotos.length + recAudios.length) > 0;   // A2: adding a photo or recording is enough to start the memory
+    if (!owns && !_hasMedia && (!_userHasTyped || !_asEnough(b.answer))) return 'short';
+    if (!navigator.onLine) { _asFailed('offline'); return 'offline'; }
+    var gen = _as.gen;
+    _as.busy = true; _asStatus('saving');
+    var outcome = 'failed';
+    try {
+      if (!owns) {
+        var eid = await _asCreate(b);
+        if (gen === _as.gen) {
+          _as.id = eid; _memEditEntryId = eid; _as.sig = b.sig; _as.people = b.fullTags.people || ''; _as.upd = _asCreate.lastUpd || null;
+          try { _asVoiceSendStaged(); } catch (e) { logActivity('voice_early_commit_failed', 'create hook: ' + String(e && e.message || e), 'warn', 'VA'); }   // A3: turns staged before the memory existed
+          _asQueueDrop('new');   // A5: it is saved now, so the local copy must not create a second one
+          await _asMarkDraft(eid);   // HELEN RULE: only now that the entry exists is the old text draft replaced (by a marker saying which memory is unfinished)
+        }
+        if (b.fullTags.people) { try { _mpLinkEntryToPeople(eid, b.fullTags.people); } catch (e) { logActivity('autosave_people_link_failed', String(e && e.message || e), 'warn', 'MEM'); } }
+        logActivity('autosave_created', reason + ', words=' + b.answer.split(/\s+/).filter(Boolean).length, 'info', 'MEM');
+      } else {
+        var id = _as.id, patch = _asPatchOf(b), body = JSON.stringify(patch);
+        var res = await _asFetch(DB_URL + '?id=eq.' + id + '&user_id=eq.' + currentUser.id + '&select=updated_at',
+          { method: 'PATCH', headers: Object.assign({}, getAuthHeaders(), { 'Prefer': 'return=representation', 'Content-Type': 'application/json' }), body: body },
+          reason === 'hidden' && body.length < 60000);
+        if (!res.ok) { var et = await res.text(); throw new Error('patch ' + res.status + ' ' + String(et).slice(0, 120)); }
+        try { var _rj = await res.json(); if (gen === _as.gen && _rj && _rj[0]) _as.upd = _rj[0].updated_at || null; } catch (e) {}   // A5: the stamp this write left on the memory
+        var ce = entries.find(function(e) { return e.id === id; });
+        if (ce) Object.assign(ce, patch);
+        _invalidateSortCache();
+        if (gen === _as.gen) { _as.sig = b.sig; _asQueueDrop(id); }   // A5: saved, so the local copy is not needed
+        var pe = b.fullTags.people || '';
+        if (pe && pe !== _as.people) { _as.people = pe; try { _mpLinkEntryToPeople(id, pe); } catch (e) { logActivity('autosave_people_link_failed', String(e && e.message || e), 'warn', 'MEM'); } }
+      }
+      if (gen === _as.gen) { _as.fails = 0; _asStatus('saved'); }
+      outcome = 'saved';
+    } catch (e) {
+      _as.fails++;
+      logActivity('autosave_failed', reason + ' #' + _as.fails + ': ' + String(e && e.message || e), 'warn', 'MEM');
+      if (_as.fails === 3) notifyDev('warn', 'MEM', 'Autosave failed 3 times in a row: ' + String(e && e.message || e));
+      if (gen === _as.gen) _asFailed('failed');
+    } finally {
+      _as.busy = false;
+      if (_as.again) { _as.again = false; setTimeout(function() { _asKick('again'); }, 50); }
+    }
+    return outcome;
+  }
+  function _asFailed(kind) {
+    _asStatus(kind);
+    _asLocalKeep();   // A5: the words are also kept on this device, so a page that is killed before the retry works loses at most the last 2 seconds
+    if (_as.retryTimer) return;
+    var gen = _as.gen, wait = Math.min(30000, 2000 * Math.pow(2, Math.min(_as.fails, 4)));
+    _as.retryTimer = setTimeout(function() { _as.retryTimer = null; if (gen === _as.gen) _asKick('retry'); }, wait);
+  }
+  function _asKick(reason) {   // fire and forget; the run itself never throws
+    memAutosaveRun(reason).then(function() { if (_asOwns()) return _asSyncCaptions(); })
+      .catch(function(e) { logActivity('autosave_threw', reason + ': ' + String(e && e.message || e), 'warn', 'MEM'); });
+  }
+  function _asSchedule() {   // 1.8 s after typing stops; the 3 s ticker is the longest wait during continuous typing
+    if (_as.timer) clearTimeout(_as.timer);
+    _as.timer = setTimeout(function() { _as.timer = null; _asKick('typing'); }, 1800);
+    if (_as.localTimer) clearTimeout(_as.localTimer);
+    _as.localTimer = setTimeout(function() { _as.localTimer = null; _asLocalKeep(); }, 300);   // A5: the local copy exists 0.3 s after typing stops, so a killed page loses almost nothing
+  }
+  // Save everything now and wait (Save and close, New entry, sign out). Returns false when the last words could not be saved.
+  async function memAutosaveFlush(maxMs, mediaMs) {
+    var t0 = Date.now(); maxMs = maxMs || 8000;
+    if (_as.timer) { clearTimeout(_as.timer); _as.timer = null; }
+    if (_as.retryTimer) { clearTimeout(_as.retryTimer); _as.retryTimer = null; }
+    while (_as.busy && Date.now() - t0 < maxMs) await _asSleep(100);
+    if (_as.busy) return false;
+    // A2: wait for photos and recordings that are still uploading (Save and close and New entry only), so none is sent twice
+    if (mediaMs && _as.mediaChain) await Promise.race([_as.mediaChain, _asSleep(mediaMs)]);
+    var r = await memAutosaveRun('flush');
+    if (_asOwns()) await _asSyncCaptions();
+    return !(r === 'failed' || r === 'offline' || r === 'busy');
+  }
+  function _asReset() {   // the form was cleared: forget the entry (it stays saved) and stop every timer
+    _asQueueDrop('new');   // A5: a memory that never became an entry and was reset on purpose is not kept (Save and close made its own queued copy)
+    _as.gen++; _as.id = null; _as.upd = null; _as.sig = ''; _as.people = ''; _as.fails = 0; _as.again = false;
+    ['timer', 'retryTimer', 'okTimer', 'localTimer'].forEach(function(k) { if (_as[k]) { clearTimeout(_as[k]); _as[k] = null; } });
+    _asStatus('');
+  }
+
+  // ── MEM-VERSIONS-01A step A5 (2026-11-29): a local copy, so a retry survives the page being killed ──────────────────
+  // When an autosave cannot reach the server (offline, or the server said no) the words are ALSO written into the existing offline queue
+  // (OFFLINE_QUEUE_KEY, localStorage). That is the same rule as every other offline edit: stored on this device, wiped at sign out (SEC-11/B), pruned after
+  // 7 days. PRV-10 moved drafts off the device on purpose; this is a short-lived retry copy, not a draft, and it is the only local copy of memoir text.
+  //  - a memory that already has an entry: one PATCH item for that entry (last write wins), tagged _asKey = the entry id
+  //  - a memory with no entry yet (offline from the start, at least a few words): one POST item tagged _asKey = 'new'
+  // A page that is still open keeps retrying by itself, so _offlineQueueFlush skips this page's own items (same _asSid); a NEW page load flushes
+  // them before the draft is restored (init), so the box shows the newest words. A success drops the item (_asQueueDrop), so nothing is sent twice.
+  var _asSid = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  function _asLocalKeep() {
+    try {
+      if (!currentUser) return;
+      if (_memEditEntryId && !_asOwns()) return;   // an older memory opened for editing is not autosaved
+      var b = _asBuild(), q = _offlineQueueLoad(), key = null, item = null;
+      if (_asOwns()) {
+        if (b.sig === _as.sig) return;   // nothing newer than what is saved
+        key = _as.id;
+        item = { _method: 'PATCH', _url: DB_URL + '?id=eq.' + key + '&user_id=eq.' + currentUser.id, _entryId: key, data: _asPatchOf(b) };
+      } else {
+        if (!_userHasTyped || !_asEnough(b.answer)) return;   // under the threshold nothing is kept, as before
+        key = 'new';
+        var old = q.find(function(it) { return it._asSid === _asSid && it._asKey === 'new'; });
+        item = { _method: 'POST', _url: DB_URL, data: _asRowOf(b, old && old.data && old.data.timestamp) };   // the first timestamp stays
+      }
+      item._asSid = _asSid; item._asKey = key; item._queued_at = Date.now();
+      if (item._method === 'PATCH') item._base = _as.upd || null;   // the server version this page last saw
+      q = q.filter(function(it) { return !(it._asSid === _asSid && it._asKey === key) && !(key !== 'new' && it._method === 'PATCH' && it._entryId === key); });
+      q.push(item);
+      _offlineQueueSave(q);
+    } catch (e) { logActivity('autosave_local_failed', String(e && e.message || e), 'warn', 'MEM'); }
+  }
+  function _asQueueDrop(key) {
+    try {
+      var q = _offlineQueueLoad(), n = q.length;
+      q = q.filter(function(it) { return !(it._asSid === _asSid && it._asKey === key); });
+      if (q.length !== n) _offlineQueueSave(q);
+    } catch (e) {}
+  }
+  // A queued autosave edit sent by a LATER page load (the first one was killed): written only if the memory is still exactly as the killed page last saw it
+  // (updated_at unchanged). If it changed meanwhile (another device, or the voice step) nothing is overwritten: the words are kept as a SEPARATE memory.
+  // Returns 'ok' | 'kept' | 'retry'. One request decides, so there is no gap between the check and the write.
+  async function _asFlushPatch(item) {
+    var id = item._entryId, base = item._base, d = item.data || {};
+    var cond = (base === null || base === undefined || base === '') ? 'updated_at=is.null' : 'updated_at=eq.' + encodeURIComponent(base);
+    var res = await fetch(DB_URL + '?id=eq.' + id + '&user_id=eq.' + currentUser.id + '&' + cond + '&select=id',
+      { method: 'PATCH', headers: Object.assign({}, getAuthHeaders(), { 'Content-Type': 'application/json', 'Prefer': 'return=representation' }), body: JSON.stringify(d) });
+    if (!res.ok) return 'retry';
+    var rows = await res.json();
+    if (rows && rows.length) return 'ok';
+    if (!d.answer || d.answer === 'Photo entry') return 'ok';   // only a placeholder: nothing worth keeping
+    var row = { user_id: currentUser.id, category: d.category || 'Unspecified', answer: d.answer, question: null, timestamp: new Date().toISOString(),
+                photo_url: null, photo_ai_description: null, audio_url: null, era: d.era || null, location: d.location || null, people: d.people || null,
+                reference: d.reference || null, reference_url: d.reference_url || null, chapter: d.chapter || null, title: d.title || null, date: d.date || null, parent_entry_id: null };
+    var r2 = await fetch(DB_URL, { method: 'POST', headers: Object.assign({}, getAuthHeaders(), { 'Content-Type': 'application/json', 'Prefer': 'return=minimal' }), body: JSON.stringify(row) });
+    if (!r2.ok) return 'retry';
+    logActivity('autosave_conflict_kept', 'queued words kept as a separate memory (the original changed meanwhile)', 'warn', 'MEM');
+    toast('Your latest words were kept as a separate memory, because the original changed in the meantime.', 7000);
+    return 'kept';
+  }
+  // Is this queued item one that THIS page is still retrying itself? (then the flush leaves it alone)
+  function _asQueueOwnedByThisPage(it) {
+    return !!(it && it._asSid === _asSid && it._asKey && ((it._asKey === 'new' && !_as.id) || it._asKey === _as.id));
+  }
+
+  // ── MEM-VERSIONS-01A step A4 (2026-11-29): leaving a memory ──────────────────────────────────────────────────────
+  // DISCARD RULE: an autosaved memory is dropped on New entry or Save and close ONLY when nothing is left in it: empty title and text, no tags,
+  // no photo, recording, staged or stored voice turn, no AI conversation, and what is saved is the 'Photo entry' placeholder or a few words under
+  // the autosave threshold with no title. Words the person saved above the threshold are never deleted: an emptied box on such a memory just
+  // finishes it as it is. Every doubt (offline, a failed check, a child entry or voice archive on the server) keeps the memory.
+  function _asNothingHere() {
+    var r = memReadEntry();
+    if (r.title || r.answer || Object.keys(r.tags || {}).length) return false;
+    if (recPhotos.length || recAudios.length || recVideos.length) return false;
+    if (_stagedVoiceArchives.length) return false;
+    if (_micState !== 'idle' || memMicActive) return false;
+    if (_agpMemoryMode && _gethroHistory && _gethroHistory.length) return false;
+    if (_agpPendingMemoryConvo || _agpConversationId) return false;
+    return true;
+  }
+  async function memAutosaveTryDiscard(why) {
+    try {
+      if (!_asOwns() || !currentUser || !navigator.onLine || !_asNothingHere()) return false;
+      var id = _as.id, row = entries.find(function(e) { return e.id === id; });
+      if (!row || row.title) return false;
+      var saved = String(row.answer || '').trim();
+      if (!(saved === 'Photo entry' || !_asEnough(saved))) return false;   // saved words above the threshold are kept
+      if (entries.some(function(e) { return e.parent_entry_id === id; })) return false;
+      var h = getAuthHeaders();
+      var c1 = await _asFetch(DB_URL + '?parent_entry_id=eq.' + id + '&user_id=eq.' + currentUser.id + '&select=id&limit=1', { method: 'GET', headers: h }, false);
+      if (!c1.ok) return false;
+      var k1 = await c1.json(); if (!Array.isArray(k1) || k1.length) return false;
+      var c2 = await _asFetch(DB_URL.replace('/life_entries', '/life_voice_archives') + '?entry_id=eq.' + id + '&user_id=eq.' + currentUser.id + '&select=id&limit=1', { method: 'GET', headers: h }, false);
+      if (!c2.ok) return false;
+      var k2 = await c2.json(); if (!Array.isArray(k2) || k2.length) return false;
+      var del = await _asFetch(DB_URL + '?id=eq.' + id + '&user_id=eq.' + currentUser.id, { method: 'DELETE', headers: h }, false);
+      if (!del.ok) { logActivity('autosave_discard_failed', why + ': status ' + del.status, 'warn', 'MEM'); return false; }
+      entries = entries.filter(function(e) { return e.id !== id; }); _invalidateSortCache();
+      logActivity('autosave_discarded', why + ' (saved text: ' + (saved ? saved.length + ' chars' : 'none') + ')', 'info', 'MEM');
+      return true;
+    } catch (e) { logActivity('autosave_discard_failed', why + ': ' + String(e && e.message || e), 'warn', 'MEM'); return false; }
+  }
+  // Something real that is NOT saved (used by New entry for a memory autosave does not own)
+  function _asAtRisk() {
+    if (recPhotos.some(function(p) { return !p.entryId; }) || recAudios.some(function(a) { return !a.entryId; })) return true;
+    if (_stagedVoiceArchives.some(function(t) { return t._st !== 'done'; })) return true;
+    return !!(_userHasTyped && _asEnough((document.getElementById('memAnswer') || {}).value));
+  }
+  // Everything on screen is already saved (used by the update bar)
+  function _asIsSafe() {
+    try {
+      if (!_asOwns() || _as.busy || _as.timer || _as.retryTimer || _as.fails) return false;
+      if (_asBuild().sig !== _as.sig) return false;
+      return !_asAtRisk();
+    } catch (e) { return false; }
+  }
+  // The small 'In progress' tag on THIS device's open memory in the Memories list (drawn from the entry id; no database column)
+  function _asProgressTag(id) {
+    if (!id || !_asOwns() || _as.id !== id) return '';
+    return '<span style="margin-left:8px;font-size:0.68rem;font-weight:700;color:var(--gold);border:1px solid var(--gold);border-radius:10px;padding:1px 8px;white-space:nowrap">In progress</span>';
+  }
+
+  // ── MEM-VERSIONS-01A step A2 (2026-11-28): photos and recordings attach as soon as they are added ─────────────
+  // A photo or recording is a child entry of the memory, so it needs the memory's entry id: adding one starts the memory (text 'Photo entry'
+  // until the person writes). Items go one at a time through _as.mediaChain. Each item remembers its child entry id (item.entryId), and the
+  // old Save-time upload in memSaveCurrentEntry skips items that are sent or being sent, so nothing is saved twice. If anything fails the item
+  // simply stays staged and Save and close sends it exactly as before. Videos are not touched (see the backlog: clips are staged but never uploaded).
+  function _asMediaAdded(kind, item) {
+    try {
+      _as.mediaChain = (_as.mediaChain || Promise.resolve())
+        .then(function() { return _asSendMedia(kind, item); })
+        .catch(function(e) { _asStatus('mediaPending'); logActivity('autosave_media_failed', kind + ': ' + String(e && e.message || e), 'warn', 'MEM'); });
+    } catch (e) { logActivity('autosave_media_failed', kind + ' queue: ' + String(e && e.message || e), 'warn', 'MEM'); }
+  }
+  async function _asSendMedia(kind, item) {
+    if (!item || item.entryId || item.sending || item.removed) return;
+    if (!currentUser || !navigator.onLine) return;                 // stays staged: Save and close sends it as before
+    if (_memEditEntryId && _memEditEntryId !== _as.id) return;     // editing an older memory: unchanged behaviour until slice B
+    if (!_asOwns()) { await memAutosaveRun('media'); if (!_asOwns()) return; }
+    if (item.removed) return;
+    var parentId = _as.id, gen = _as.gen;
+    item.sending = true; _asStatus('media');
+    try {
+      var b = _asBuild(), t = b.fullTags, cap = item.caption || b.title || (kind === 'photo' ? 'Photo' : 'Audio'), cid = null;
+      if (kind === 'photo') {
+        var up = await uploadPhotoFile(item.file);
+        if (up) cid = await addEntry(t.chapter || 'Unspecified', cap, recCurQuestion || null, up.path, up.desc, t, parentId);
+      } else {
+        var au = await uploadAudioFile(item.file);
+        if (au) cid = await addEntry(t.chapter || 'Unspecified', cap, recCurQuestion || null, null, null, t, parentId, au.path);
+      }
+      if (cid && cid !== true && cid !== 'offline') {
+        item.entryId = cid; item.sentCaption = item.caption || '';
+        if (item.removed) { item.entryId = null; await _asDeleteChild(cid); }   // taken out of the strip while it was uploading
+        else if (gen === _as.gen) _asStatus('saved');
+      } else if (gen === _as.gen) { _asStatus('mediaPending'); }
+    } finally { item.sending = false; }
+  }
+  function _asMediaRemoved(item) {   // the person took it out of the strip
+    if (!item) return;
+    item.removed = true;
+    if (item.entryId) { var id = item.entryId; item.entryId = null; _asDeleteChild(id); }
+  }
+  // ── MEM-VERSIONS-01A step A3 (2026-11-29): voice turns are sent as soon as the memory exists ──────────────────────
+  // APP-55 staged turns used to wait in memory until Save and close. Now each staged turn is sent as soon as the memory has an entry id (or the
+  // moment it gets one). ONE shared chain, in recorded order, one at a time (BURST-FIX 2026-11-21: the server allows 3 calls at once and the
+  // turn_index count races if they overlap). Save and close uses the same chain for anything not yet sent. turn._st: undefined/'failed' = not sent,
+  // 'queued' = in the chain, 'done' = stored. A failed turn simply stays staged, so Save and close tries it once more, exactly the old behaviour.
+  var _asVoiceChain = null;
+  function _asVoiceQueue(entryId, turn) {
+    if (!entryId || !turn || turn._st === 'queued' || turn._st === 'done') return;
+    turn._st = 'queued'; turn._tries = (turn._tries || 0) + 1;
+    _asVoiceChain = (_asVoiceChain || Promise.resolve()).then(async function() {
+      var ok = false;
+      try { ok = await _commitAndApplyVoiceTurn(entryId, turn); }
+      catch (e) { logActivity('voice_commit_threw', 'entry=' + entryId + ' err=' + String(e && e.message || e), 'error', 'VA'); }
+      turn._st = ok ? 'done' : 'failed';
+      if (!ok) { logActivity('voice_early_commit_failed', 'entry=' + entryId + ' try=' + turn._tries, 'warn', 'VA'); if (_asOwns()) _asStatus('voicePending'); }
+    }).catch(function(e) { turn._st = 'failed'; logActivity('voice_early_commit_failed', 'chain: ' + String(e && e.message || e), 'warn', 'VA'); });
+  }
+  function _asVoiceSendStaged() {   // everything staged and not yet sent, in order (a failed turn is tried again, at most twice here)
+    if (!_asOwns() || !navigator.onLine) return;
+    var list = _stagedVoiceArchives.slice();
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i];
+      if (!t._st || (t._st === 'failed' && (t._tries || 0) < 2)) _asVoiceQueue(_as.id, t);
+    }
+  }
+  async function _asDeleteChild(id) {
+    try {
+      var res = await _asFetch(DB_URL + '?id=eq.' + id + '&user_id=eq.' + currentUser.id, { method: 'DELETE', headers: getAuthHeaders() }, false);
+      if (res.ok) entries = entries.filter(function(e) { return e.id !== id; });
+      else logActivity('autosave_media_delete_failed', 'status ' + res.status, 'warn', 'MEM');
+    } catch (e) { logActivity('autosave_media_delete_failed', String(e && e.message || e), 'warn', 'MEM'); }
+  }
+  async function _asSyncCaptions() {   // a caption typed after the upload goes to the child entry
+    var items = recPhotos.concat(recAudios);
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i], cap = String(it.caption || '').trim();
+      if (!it.entryId || it.removed || !cap || cap === String(it.sentCaption || '').trim()) continue;
+      try {
+        var res = await _asFetch(DB_URL + '?id=eq.' + it.entryId + '&user_id=eq.' + currentUser.id,
+          { method: 'PATCH', headers: Object.assign({}, getAuthHeaders(), { 'Prefer': 'return=minimal', 'Content-Type': 'application/json' }), body: JSON.stringify({ answer: cap }) }, false);
+        if (res.ok) { it.sentCaption = cap; var ce = entries.find(function(e) { return e.id === it.entryId; }); if (ce) ce.answer = cap; }
+        else logActivity('autosave_caption_failed', 'status ' + res.status, 'warn', 'MEM');
+      } catch (e) { logActivity('autosave_caption_failed', String(e && e.message || e), 'warn', 'MEM'); }
+    }
+  }
+  // Helen: an old draft that is long enough becomes a real entry, and only then is the draft deleted (inside memAutosaveRun).
+  async function memAutosaveAdopt(why) {
+    _userHasTyped = true;
+    var r = await memAutosaveRun('adopt');
+    logActivity('autosave_adopt', why + ' result=' + r, r === 'saved' ? 'info' : 'warn', 'MEM');
+    return r === 'saved';
+  }
+
   // Start the autosave ticker when user is in memories tab
   function draftStartTicker() {
     if (_draftTimer) return;
-    _draftTimer = setInterval(draftSave, 3000);
+    _draftTimer = setInterval(function() { draftSave(); _asKick('tick'); }, 3000);   // MEM-VERSIONS-01A: the same 3 s beat now also saves the entry
   }
 
   function draftStopTicker() {
@@ -13276,6 +13959,7 @@
         // New photos/audio added during an edit session are still attached as children
         if (recPhotos.length) {
           for (let i = 0; i < recPhotos.length; i++) {
+            if (recPhotos[i].entryId || recPhotos[i].sending) continue;   // MEM-VERSIONS-01A A2: already sent as it was added
             toast('Uploading photo ' + (i+1) + ' of ' + recPhotos.length + '...');
             const up = await uploadPhotoFile(recPhotos[i].file);
             if (up) await addEntry(fullTags.chapter || 'Unspecified', recPhotos[i].caption || title || 'Photo', null, up.path, up.desc, fullTags, editId);
@@ -13283,6 +13967,7 @@
         }
         if (recAudios.length) {
           for (let i = 0; i < recAudios.length; i++) {
+            if (recAudios[i].entryId || recAudios[i].sending) continue;   // MEM-VERSIONS-01A A2: already sent as it was added
             toast('Uploading audio ' + (i+1) + ' of ' + recAudios.length + '...');
             const au = await uploadAudioFile(recAudios[i].file);
             if (au) await addEntry(fullTags.chapter || 'Unspecified', recAudios[i].caption || title || 'Audio', null, null, null, fullTags, editId, au.path);
@@ -13301,6 +13986,7 @@
     if (eid && fullTags.people) _mpLinkEntryToPeople(eid, fullTags.people);
     if (eid && recPhotos.length) {
       for (let i = 0; i < recPhotos.length; i++) {
+        if (recPhotos[i].entryId || recPhotos[i].sending) continue;   // MEM-VERSIONS-01A A2: already sent as it was added
         toast('Uploading photo ' + (i+1) + ' of ' + recPhotos.length + '...');
         const up = await uploadPhotoFile(recPhotos[i].file);
         if (up) await addEntry(fullTags.chapter || 'Unspecified', recPhotos[i].caption || title || 'Photo', recCurQuestion || null, up.path, up.desc, fullTags, eid);
@@ -13308,6 +13994,7 @@
     }
     if (eid && recAudios.length) {
       for (let i = 0; i < recAudios.length; i++) {
+        if (recAudios[i].entryId || recAudios[i].sending) continue;   // MEM-VERSIONS-01A A2: already sent as it was added
         toast('Uploading audio ' + (i+1) + ' of ' + recAudios.length + '...');
         const au = await uploadAudioFile(recAudios[i].file);
         if (au) await addEntry(fullTags.chapter || 'Unspecified', recAudios[i].caption || title || 'Audio', recCurQuestion || null, null, null, fullTags, eid, au.path);
@@ -13356,7 +14043,7 @@
             && c.title && c.title.startsWith('From ');
         })
       : [];
-    await runAIReview(text, readTags('rec'), panel, _memEditEntryId || null, memFeedbackReplies);
+    await runAIReview(text, readTags('rec'), panel, (_asOwns() ? null : _memEditEntryId) || null, memFeedbackReplies);   // MEM-VERSIONS-01A: an autosaved memory is still 'unsaved' to the review panel, so its accept buttons write the textarea
     btn.textContent = '🔍 Review with AI'; btn.disabled = false;
     if (cancelBtn) cancelBtn.style.display = 'none';
     if (_aiReviewAborted) { panel.style.display = 'none'; }
@@ -13599,7 +14286,7 @@
     } else {
       document.getElementById('memAnswer').value = fixed;
       panel.style.display = 'none';
-      draftSave(); // snapshot fixed text so autosave ticker can't revert it
+      draftSave(); // snapshot fixed text so autosave ticker can't revert it _asKick('ai');
       toast('Spelling fixed ✓');
       memCheckButtons();
     }
@@ -13627,7 +14314,7 @@
       // force-save the draft so the autosave ticker can't revert it.
       document.getElementById('memAnswer').value = text;
       panel.style.display = 'none';
-      draftSave(); // snapshot accepted text into localStorage right now
+      draftSave(); // snapshot accepted text into localStorage right now _asKick('ai');
       toast('Entry updated ✓');
       memCheckButtons();
     }
@@ -13685,7 +14372,7 @@
       } else {
         applyTagDefaults('rec', tags);
       }
-      draftSave(); // snapshot title change so autosave ticker preserves it
+      draftSave(); // snapshot title change so autosave ticker preserves it _asKick('ai');
       toast('Tags applied ✓');
     }
   }
@@ -13726,7 +14413,8 @@
     if (!input || !input.files) return;
     Array.from(input.files).forEach(function(file) {
       if (file.size > 10 * 1024 * 1024) { toast(file.name + ' too large — max 10MB'); return; }
-      recPhotos.push({ file: file, preview: URL.createObjectURL(file), caption: '' });
+      var _pi = { file: file, preview: URL.createObjectURL(file), caption: '' };
+      recPhotos.push(_pi); _asMediaAdded('photo', _pi);   // MEM-VERSIONS-01A A2
     });
     input.value = '';
     renderUnifiedMediaStrip();
@@ -13737,6 +14425,7 @@
   function renderRecPhotoStrip() { renderUnifiedMediaStrip(); }
 
   function removeRecPhoto(idx) {
+    _asMediaRemoved(recPhotos[idx]);   // MEM-VERSIONS-01A A2
     URL.revokeObjectURL(recPhotos[idx].preview);
     recPhotos.splice(idx, 1);
     renderUnifiedMediaStrip();
@@ -13751,7 +14440,8 @@
   function handleRecAudios(input) {
     Array.from(input.files).forEach(function(file) {
       if (file.size > AUDIO_MAX_BYTES) { toast(file.name + ' too large — max 5MB'); return; }
-      recAudios.push({ file: file, preview: URL.createObjectURL(file), caption: '', recorded: false });
+      var _ai = { file: file, preview: URL.createObjectURL(file), caption: '', recorded: false };
+      recAudios.push(_ai); _asMediaAdded('audio', _ai);   // MEM-VERSIONS-01A A2
     });
     input.value = '';
     renderUnifiedMediaStrip();
@@ -13759,6 +14449,7 @@
   }
 
   function removeRecAudio(idx) {
+    _asMediaRemoved(recAudios[idx]);   // MEM-VERSIONS-01A A2
     if (recAudios[idx] && recAudios[idx].preview) URL.revokeObjectURL(recAudios[idx].preview);
     recAudios.splice(idx, 1);
     renderUnifiedMediaStrip();
@@ -13800,7 +14491,8 @@
         if (blob.size > AUDIO_MAX_BYTES) { toast('Recording too large — max 5MB'); renderUnifiedMediaStrip(); return; }
         var ext = finalType.includes('mp4') ? 'm4a' : 'webm';
         var file = new File([blob], 'recording_' + Date.now() + '.' + ext, { type: finalType });
-        recAudios.push({ file: file, preview: URL.createObjectURL(blob), caption: '', recorded: true });
+        var _ri = { file: file, preview: URL.createObjectURL(blob), caption: '', recorded: true };
+        recAudios.push(_ri); _asMediaAdded('audio', _ri);   // MEM-VERSIONS-01A A2
         renderUnifiedMediaStrip();
         memCheckButtons();
         toast('Recording saved — add a caption if you like');
@@ -21955,6 +22647,7 @@
         selectOverlay +
         '<div class="entry-meta">' +
           '<span class="entry-date">' + new Date(e.timestamp).toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}) + (e.updated_at && e.updated_at.substring(0,10) !== new Date(e.timestamp).toISOString().substring(0,10) ? ' <span style="color:var(--text-light);font-size:0.72rem">(edited ' + new Date(e.updated_at).toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}) + ')</span>' : '') + '</span>' +
+          _asProgressTag(e.id) +
           (!_selectMode && !isStoryMode && e.id ? '<button class="entry-delete-btn" data-action="delete-entry" data-id="' + escHtml(e.id) + '" title="Delete">✕</button>' : '') +
         '</div>' +
         (!_selectMode && !isStoryMode ? photoStripHtml : '') +
@@ -25723,7 +26416,7 @@
   function _vcUnsafeReason() {
     if (typeof _micState !== 'undefined' && _micState !== 'idle') return 'a recording is in progress';
     var ma = document.getElementById('memAnswer');
-    if (ma && ma.value && ma.value.trim()) return 'you have an unsaved memory';
+    if (ma && ma.value && ma.value.trim() && !_asIsSafe()) return 'you have an unsaved memory';   // A4: an autosaved memory is safe
     var pm = document.getElementById('mpV2Modal');
     if (pm && pm.style.display === 'flex') return 'you are editing a person';
     if (document.getElementById('mpCropVp')) return 'you are adjusting a photo';
@@ -27052,48 +27745,87 @@
   // exactly the target format. Mic-captured audio (the default, false)
   // still always needs that transcode — its actual format depends on
   // whatever codec the browser's MediaRecorder chose.
+  // ── AGP-NET-01 (2026-11-29): the conversation recording goes up through ONE queue ─────────────────────────────
+  // Before: every chunk (your turn, Gethro's reply) was uploaded the moment it existed, all at once, never retried. On a poor connection that meant
+  // (a) several uploads in flight together, which with chat and speech used the server's 3-at-once limit, (b) two uploads overlapping so the server's
+  // merge overwrote one (a 9.6 s chunk lost, 29 Nov 2026), (c) an upload that failed with 'Load failed' was simply gone.
+  // Now: one chunk at a time, in the order it was recorded; a 60 s limit on each so one stuck request cannot block the rest; up to 4 tries with a growing
+  // wait; no tries are used up while the phone is offline (it waits, up to 10 minutes); a 'busy' refusal waits what the server asks. A chunk whose
+  // conversation was discarded is dropped. Known, accepted risk: if the server stored a chunk but the reply was lost, the retry stores it twice
+  // (a repeated few seconds), which is judged better than a gap. Chunks still queued when the app is closed or the person signs out are lost (A5).
+  var AGP_ARCH_MAX_QUEUE = 60, AGP_ARCH_MAX_TRIES = 4, AGP_ARCH_TIMEOUT_MS = 60000, AGP_ARCH_OFFLINE_MS = 600000;
+  var _agpArchQ = [], _agpArchBusy = false;
+  function _agpArchSleep(ms) { return new Promise(function(r) { setTimeout(r, ms); }); }
   async function _agpAppendConversationTurn(blob, mime, skipTranscode) {
     try {
       if (!blob || blob.size < AGP_MIN_CHUNK_BYTES) return; // silence/empty — nothing worth archiving
-      var session = (await sb.auth.getSession()).data.session;
-      if (!session) return;
       if (!_agpConversationId) _agpConversationId = crypto.randomUUID();
-      // Server only accepts WAV (see append_conversation_turn's own
-      // comments — no decoder in that runtime) — same transcode already
-      // used for transcription elsewhere in this file, except when the
-      // caller has already guaranteed WAV (see skipTranscode note above).
-      var transcodeResult = skipTranscode ? { blob: blob, mime: 'audio/wav' } : (await MicManager.toWav16kMono(blob, mime || 'audio/ogg'));
-      // BUGFIX [AGP-WAV-FALLBACK], 22 Sep 2026: toWav16kMono falls back to
-      // returning the ORIGINAL (non-WAV) blob if in-browser transcoding
-      // throws — but this call site was uploading that fallback blob
-      // unconditionally labelled 'agp_turn.wav' regardless of its real
-      // format. append_conversation_turn requires actual WAV bytes (it has
-      // no decoder server-side), so a fallback blob was always going to be
-      // rejected — sending it was a guaranteed-failed network call that
-      // also mislabeled the data. Skip the upload outright when transcode
-      // fell back, and log it clearly (was previously indistinguishable
-      // from any other append_conversation_turn failure in the logs).
-      if (!skipTranscode && transcodeResult.mime !== 'audio/wav') {
-        dbgWarn('AGP_ARCHIVE', 'skipping turn upload — WAV transcode fell back to original format:', transcodeResult.mime);
-        return;
+      if (_agpArchQ.length >= AGP_ARCH_MAX_QUEUE) { logActivity('agp_archive_warn', 'upload queue full, a chunk was dropped (' + _agpArchQ.length + ' waiting)', 'warn', 'AGP_ARCHIVE'); return; }
+      _agpArchQ.push({ cid: _agpConversationId, blob: blob, mime: mime, skip: !!skipTranscode, tries: 0, offMs: 0, out: null, dead: false });
+      _agpArchKick();
+    } catch (e) { logActivity('agp_archive_warn', 'enqueue: ' + String(e && e.message || e), 'warn', 'AGP_ARCHIVE'); }
+  }
+  function _agpArchKick() { if (_agpArchBusy) return; _agpArchBusy = true; _agpArchDrain(); }   // the drain never throws; the busy flag is cleared in its finally
+  async function _agpArchDrain() {
+    try {
+      while (_agpArchQ.length) {
+        var it = _agpArchQ[0], r;
+        if (it.dead) { _agpArchQ.shift(); continue; }
+        if (!navigator.onLine) {
+          it.offMs += 3000;
+          if (it.offMs <= AGP_ARCH_OFFLINE_MS) { await _agpArchSleep(3000); continue; }
+          logActivity('agp_archive_dropped', 'offline for 10 minutes, chunk dropped', 'warn', 'AGP_ARCHIVE'); _agpArchQ.shift(); continue;
+        }
+        try { r = await _agpArchSendOne(it); }
+        catch (e) { r = 'retry'; logActivity('agp_archive_warn', 'upload threw: ' + String(e && e.message || e), 'warn', 'AGP_ARCHIVE'); }
+        if (r === 'retry') {
+          it.tries++;
+          if (it.tries < AGP_ARCH_MAX_TRIES) { await _agpArchSleep(Math.min(3000 * Math.pow(2, it.tries - 1), 20000)); continue; }
+          logActivity('agp_archive_dropped', 'gave up after ' + it.tries + ' tries', 'warn', 'AGP_ARCHIVE');
+        } else if (r === 'ok' && it.tries > 0) { logActivity('agp_archive_retried', 'stored after ' + (it.tries + 1) + ' tries', 'info', 'AGP_ARCHIVE'); }
+        _agpArchQ.shift();   // stored, dropped on purpose, or out of tries
       }
-      var outBlob = transcodeResult.blob;
-      var form = new FormData();
-      form.append('action', 'append_conversation_turn');
-      form.append('conversationId', _agpConversationId);
-      form.append('audio', outBlob, 'agp_turn.wav');
-      var res = await fetch(GETHRO_PROXY_URL, {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + session.access_token, 'apikey': SUPABASE_ANON },
-        body: form
-      });
-      if (!res.ok) {
-        var errText = await res.text().catch(function() { return ''; });
-        dbgWarn('AGP_ARCHIVE', 'append_conversation_turn failed:', res.status, errText);
-      }
-    } catch(e) {
-      dbgWarn('AGP_ARCHIVE', 'append_conversation_turn error:', e.message); logActivity('agp_archive_warn', String(e && e.message || e), 'warn', 'AGP_ARCHIVE');
+    } finally { _agpArchBusy = false; }
+  }
+  // Returns 'ok' | 'retry' | 'drop' (every drop is logged where it is decided)
+  async function _agpArchSendOne(it) {
+    if (!it.out) {
+      // Server only accepts WAV (no decoder there). Same transcode as before, now one chunk at a time so a weak phone is not decoding several at once.
+      var tr = it.skip ? { blob: it.blob, mime: 'audio/wav' } : (await MicManager.toWav16kMono(it.blob, it.mime || 'audio/ogg'));
+      // [AGP-WAV-FALLBACK] 22 Sep 2026: toWav16kMono returns the ORIGINAL blob when transcoding throws; uploading it is a guaranteed refusal, so skip it
+      if (!it.skip && tr.mime !== 'audio/wav') { logActivity('agp_archive_warn', 'transcode fell back (' + tr.mime + '), chunk skipped', 'warn', 'AGP_ARCHIVE'); return 'drop'; }
+      it.out = tr.blob;
     }
+    var session = (await sb.auth.getSession()).data.session;
+    if (!session) return 'drop';   // signed out: nothing to upload to
+    var form = new FormData();
+    form.append('action', 'append_conversation_turn');
+    form.append('conversationId', it.cid);
+    form.append('audio', it.out, 'agp_turn.wav');
+    var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+    var to = ctl ? setTimeout(function() { ctl.abort(); }, AGP_ARCH_TIMEOUT_MS) : null, res;
+    try {
+      res = await fetch(GETHRO_PROXY_URL, { method: 'POST', headers: { 'Authorization': 'Bearer ' + session.access_token, 'apikey': SUPABASE_ANON }, body: form, signal: ctl ? ctl.signal : undefined });
+    } catch (e) {
+      logActivity('agp_archive_warn', 'upload try ' + (it.tries + 1) + ': ' + String(e && e.message || e), 'warn', 'AGP_ARCHIVE');
+      return 'retry';
+    } finally { if (to) clearTimeout(to); }
+    if (res.ok) return 'ok';
+    var errText = await res.text().catch(function() { return ''; });
+    var p = null; try { p = JSON.parse(errText); } catch (e2) { /* not JSON: judged by the status below */ }
+    if (res.status === 429 || (p && p.rate_limited)) {
+      if (_rlIsBusyReason(p)) { await _agpArchSleep(Math.min(Math.max(Number(p.retry_after_s) || 2, 1), 10) * 1000); return 'retry'; }
+      logActivity('agp_archive_warn', 'upload refused, limit: ' + String(p && p.reason || res.status), 'warn', 'AGP_ARCHIVE'); return 'drop';
+    }
+    if (res.status >= 500 || res.status === 408) { logActivity('agp_archive_warn', 'upload server error ' + res.status, 'warn', 'AGP_ARCHIVE'); return 'retry'; }
+    logActivity('agp_archive_warn', 'upload refused ' + res.status + ' ' + String(errText).slice(0, 100), 'warn', 'AGP_ARCHIVE');
+    return 'drop';
+  }
+  function _agpArchDropQueued(cid) { _agpArchQ.forEach(function(i) { if (i.cid === cid) i.dead = true; }); }   // the conversation was thrown away
+  async function _agpArchFlush(cid, maxMs) {   // wait (bounded) until every chunk of this conversation is stored; true when none is left
+    var t0 = Date.now();
+    while (_agpArchQ.some(function(i) { return i.cid === cid && !i.dead; }) && Date.now() - t0 < maxMs) await _agpArchSleep(150);
+    return !_agpArchQ.some(function(i) { return i.cid === cid && !i.dead; });
   }
 
   // _agpDiscardConversation: tells the server to drop the pending archive
@@ -27107,6 +27839,7 @@
     if (!_agpConversationId) return;
     var cid = _agpConversationId;
     _agpConversationId = null;
+    _agpArchDropQueued(cid);   // AGP-NET-01: nothing more may be uploaded to a discarded conversation
     (async function() {
       try {
         var session = (await sb.auth.getSession()).data.session;
@@ -27136,6 +27869,9 @@
   // time this runs, so a failure here must never surface as a save error.
   async function _agpCommitConversation(conversationId, entryId) {
     try {
+      // AGP-NET-01: link only after the last chunks are up, so the saved recording is whole (waits at most 25 s; this call is already fire-and-forget)
+      var _flushed = await _agpArchFlush(conversationId, 25000);
+      if (!_flushed) logActivity('agp_archive_warn', 'linking with chunks still waiting to upload', 'warn', 'AGP_ARCHIVE');
       var session = (await sb.auth.getSession()).data.session;
       if (!session) return;
       var res = await fetch(GETHRO_PROXY_URL, {
@@ -27755,6 +28491,12 @@
     var remaining = [];
     for (var i = 0; i < q.length; i++) {
       var item = q[i];
+      if (_asQueueOwnedByThisPage(item)) { remaining.push(item); continue; }   // A5: the open page's own autosave retry handles it
+      if (item._asKey && item._method === 'PATCH') {   // A5: an autosave edit from an earlier page load is written only if the memory is unchanged since (see _asFlushPatch)
+        try { if (await _asFlushPatch(item) === 'retry') remaining.push(item); }
+        catch (err) { logActivity('offline_warn', 'autosave patch: ' + String(err && err.message || err), 'warn', 'OFFLINE'); remaining.push(item); }
+        continue;
+      }
       // Support legacy queue items (plain objects without _method)
       var method = item._method || 'POST';
       var url    = item._url    || DB_URL;
@@ -27764,6 +28506,7 @@
         var res = await fetch(url, { method: method, headers: headers, body: JSON.stringify(body) });
         if (res.ok) {
           dbg('OFFLINE', method, 'queued item synced OK');
+          if (item._asKey === 'new') { try { draftClear(); } catch (e) {} }   // A5: the text draft is an older copy of this same memory, so it must not come back as a second entry
           if (method === 'PATCH' && item._entryId) {
             // Update local cache with the synced patch
             var cached = entries.find(function(en) { return en.id === item._entryId; });
@@ -27782,7 +28525,11 @@
     if (remaining.length < q.length) {
       var synced = q.length - remaining.length;
       toast(synced + ' offline change' + (synced === 1 ? '' : 's') + ' synced ✓');
-      if (!remaining.length) fetchEntries();
+      if (!remaining.length) {   // 2026-11-29: this called fetchEntries(), which has never existed (it threw after every successful sync, and at start-up logged offline_warn).
+        // Same fix as importResponse above: reload the entries, then redraw the list if it is showing.
+        try { await loadEntries(); if (document.getElementById('panel-entries') && document.getElementById('panel-entries').classList.contains('active')) renderReviewEntries(); }
+        catch (e) { logActivity('offline_warn', 'refresh after sync: ' + String(e && e.message || e), 'warn', 'OFFLINE'); }
+      }
     }
   }
   window.addEventListener('online', function() { setTimeout(_offlineQueueFlush, 1000); });
@@ -27805,8 +28552,15 @@
         // Mark that the user has personally typed/spoken content — enables autosave
         // and unsaved-content warnings.
         el.addEventListener('input', () => { _userHasTyped = true; });
+        // MEM-VERSIONS-01A: autosave after typing stops, and when the box loses focus
+        el.addEventListener('input', _asSchedule);
+        el.addEventListener('blur', function() { _asKick('blur'); });
       }
     });
+    // MEM-VERSIONS-01A: save as the phone leaves the page, and as soon as the connection is back
+    document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'hidden') _asKick('hidden'); });
+    window.addEventListener('pagehide', function() { _asKick('hidden'); });
+    window.addEventListener('online', function() { _asKick('online'); });
   });
 
   // ═══════════════════════════════════════════════════════════════════
@@ -34701,7 +35455,54 @@
 
   async function memRetryDone() {
     memClearSaveError();
-    await memDone();
+    var r = await memDone();
+    // UAT 2026-11-29 (Save and close did not close): after a real save, go to My Memories, scrolled to the new card and highlighted for a few seconds.
+    // Only this button does it: New entry and the Gethro accept call memDone themselves and keep their own flow.
+    if (r && r.id) { try { memGoToSavedCard(r.id); } catch (e) { logActivity('save_close_nav_failed', String(e && e.message || e), 'warn', 'MEM'); } }
+  }
+  // 2026-11-29: a 'Saved' banner at the top of My Memories with one button, 'Add another memory'. It stays until dismissed (small x) or until the person leaves the tab.
+  // No 'Back to my memories' button (developer decision: they are already in the list).
+  function memShowSavedBanner(offline) {
+    var panel = document.getElementById('panel-entries'); if (!panel) return;
+    var old = document.getElementById('memSavedBanner'); if (old) old.remove();
+    var b = document.createElement('div');
+    b.id = 'memSavedBanner'; b.setAttribute('role', 'status');
+    b.style.cssText = 'margin:0 0 16px;position:relative;padding:14px 44px 14px 16px;background:rgba(122,158,126,0.12);border:1.5px solid var(--sage);border-radius:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap';
+    var t = document.createElement('div'); t.style.cssText = 'flex:1;min-width:160px';
+    var h = document.createElement('p'); h.style.cssText = 'font-weight:700;font-size:0.95rem;margin:0 0 2px'; h.textContent = '✓ Saved';
+    var d = document.createElement('p'); d.style.cssText = 'font-size:0.82rem;color:var(--text-light);margin:0;line-height:1.5';
+    d.textContent = offline ? 'Saved on this device. It will upload when you are back online.' : 'Your memory is saved and shown below.';
+    t.appendChild(h); t.appendChild(d);
+    var add = document.createElement('button'); add.type = 'button'; add.className = 'btn btn-primary'; add.style.cssText = 'font-size:0.85rem;padding:8px 16px';
+    add.textContent = '✨ Add another memory';
+    add.addEventListener('click', function() {
+      b.remove(); showPanel('memories', null, 1);
+      var ti = document.getElementById('memTitle'); if (ti) { try { ti.focus(); } catch (e) {} }
+    });
+    var x = document.createElement('button'); x.type = 'button'; x.setAttribute('aria-label', 'Dismiss'); x.textContent = '✕';
+    x.style.cssText = 'position:absolute;top:6px;right:6px;background:none;border:none;color:var(--text-light);cursor:pointer;font-size:1.1rem;line-height:1;padding:8px';   // top right corner
+    x.addEventListener('click', function() { b.remove(); });
+    b.appendChild(t); b.appendChild(add); b.appendChild(x);
+    var sub = panel.querySelector('.section-sub');
+    if (sub && sub.parentNode === panel) sub.insertAdjacentElement('afterend', b); else panel.insertBefore(b, panel.firstChild);
+  }
+  function memGoToSavedCard(id) {
+    showPanel('entries', null, 2);
+    memShowSavedBanner(id === 'offline');
+    if (!id || id === 'offline') return;   // saved on the device only: no card yet, the list opens at the top
+    var tries = 0;
+    (function look() {
+      var card = document.getElementById('rev-' + id);
+      if (card) {
+        // 2026-11-29: no scrolling (developer decision): showPanel already opens the list at the top, where the newest memory and the banner are
+        var old = card.style.boxShadow, oldT = card.style.transition;
+        card.style.transition = 'box-shadow 0.6s ease';
+        card.style.boxShadow = '0 0 0 3px var(--gold), 0 4px 18px rgba(201,168,76,0.45)';
+        setTimeout(function() { card.style.boxShadow = old; setTimeout(function() { card.style.transition = oldT; }, 700); }, 4500);
+        return;
+      }
+      if (++tries < 25) setTimeout(look, 150);   // the list draws asynchronously; give it up to about 4 s
+    })();
   }
 
   function memCopyTextToClipboard() {
