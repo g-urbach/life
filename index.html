@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.423">
+  <meta name="lifetold-version" content="v7.424">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -4385,7 +4385,7 @@
         </div>
         <button id="mpProfileLinkBtn" type="button" style="display:none;width:100%;margin-top:8px;padding:9px;background:var(--surface);border:1px solid var(--gold);border-radius:8px;font-family:'Lato',sans-serif;font-size:0.8rem;color:var(--gold-dark);cursor:pointer">&#128279; Link to someone in my tree</button>
         <button id="mpProfileAdoptBtn" type="button" style="display:none;width:100%;margin-top:8px;padding:9px;background:var(--surface);border:1px solid var(--gold);border-radius:8px;font-family:'Lato',sans-serif;font-size:0.8rem;color:var(--gold-dark);cursor:pointer">&#127795; Add to my family tree</button>
-        <!-- FAM-17 stage 1: Premium, any family-tree person except you. The search, its consent tick and the links live in their own dialog (#mpResearchOverlay), not in this one. -->
+        <!-- FAM-17 stage 1: Premium, any family-tree person and you (a vanity search can start a story). The search, its consent tick and the links live in their own dialog (#mpResearchOverlay), not in this one. -->
         <button id="mpProfileResearchBtn" type="button" style="display:none;width:100%;margin-top:8px;padding:9px;background:var(--surface);border:1px solid var(--gold);border-radius:8px;font-family:'Lato',sans-serif;font-size:0.8rem;color:var(--gold-dark);cursor:pointer">&#128269; Search for records</button>
         <!-- Write a memory — secondary text link style -->
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px">
@@ -4680,7 +4680,7 @@
     <p id="mpResearchName" style="font-size:0.85rem;color:var(--text-light);margin:0 0 14px"></p>
     <label id="mpProfileResearchAsk" style="display:none;align-items:flex-start;gap:8px;font-size:0.8rem;color:var(--text);line-height:1.5;cursor:pointer;margin-bottom:12px">
       <input type="checkbox" id="mpResearchConsentCheck" style="margin-top:3px;flex:0 0 auto">
-      <span>I know that this person&#8217;s name and birth year are used to search public websites (FamilySearch, WikiTree, Ancestry, Trove and Google) in my own browser, and I agree. LifeTold does not send anything itself.</span>
+      <span id="mpResearchWording">I know that this person&#8217;s name and birth year are used to search public websites (FamilySearch, WikiTree, Ancestry, Trove and Google) in my own browser, and I agree. LifeTold does not send anything itself.</span>
     </label>
     <div id="mpProfileResearchLinks" style="display:flex;flex-wrap:wrap;gap:8px"></div>
     <div id="mpProfileResearchMsg" role="status" style="font-size:0.75rem;color:var(--text-light);margin-top:8px"></div>
@@ -5491,7 +5491,7 @@
   // ⚠️  DEPLOY_NOTES must reference APP_VERSION constant — never a hardcoded string
   // ⚠️  LAST STEP before presenting file: grep old version, confirm zero stale refs
   // ═══════════════════════════════════════════════════════════════════════════════
-  const APP_VERSION = 'v7.423';
+  const APP_VERSION = 'v7.424';
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -6693,13 +6693,21 @@
     });
   }
 
-  function _spEnterTreeMode(ownerName, note) {
+  // SHARE-TITLE-01 (2026-11-30, developer): the tree title says how the owner is related to the person the link is for, when the server knows:
+  // "your second cousin's partner Geoff's family tree". ownerLabel is text from SHARE_PROXY (v3.97) such as "Second cousin's partner"; null or empty keeps the old title.
+  function _spTreeTitleText(ownerName, ownerLabel) {
+    var rel = String(ownerLabel || '').replace(/\s+/g, ' ').trim();
+    if (rel.length > 80) rel = '';
+    var relTxt = rel ? 'your ' + rel.charAt(0).toLowerCase() + rel.slice(1) + ' ' : '';
+    return '\uD83C\uDF33 ' + relTxt + ownerName + '\u2019s family tree';
+  }
+  function _spEnterTreeMode(ownerName, note, ownerLabel) {
     var scr = document.getElementById('shareScreen'); if (!scr) return;
     _spTreeMode = true;
     scr.classList.add('sp-tree');
     document.body.style.overflow = 'hidden';
     var title = document.getElementById('spTreeTitle');
-    if (title) title.textContent = '\uD83C\uDF33 ' + ownerName + '\u2019s family tree';
+    if (title) title.textContent = _spTreeTitleText(ownerName, ownerLabel);
 
     _shareApplyAuthorWords(!!note); _shareRememberName();
     var card = document.getElementById('shareTreeCard'), noteBtn = document.getElementById('spNoteBtn');
@@ -7336,7 +7344,7 @@
 
         document.getElementById('shareLoading').style.display = 'none';
         document.getElementById('shareContent').style.display = 'block';
-        _spEnterTreeMode(ownerT, data.note || '');     // FAM-11: before the render, so the tree is measured at full-screen size
+        _spEnterTreeMode(ownerT, data.note || '', data.ownerLabel || '');     // FAM-11: before the render, so the tree is measured at full-screen size
         _shareViewTrack({ type: 'tree' }, token);
 
         var expiryElT  = document.getElementById('shareExpiryWarning');
@@ -32858,11 +32866,11 @@
 
   // ── FAM-17 stage 1 (2026-11-30): search links on a person ───────────────────────────────────────────────────────────────────────────────
   // Opens a prefilled search on a public site in a new tab. Nothing is sent from the app, no AI is used, no cost. The person signs in to those sites themselves.
-  // FAM-17-1b (2026-11-30, developer decision): the old rule (deceased or born over 100 years ago) is gone. Any person in the family tree except the account owner can be searched,
+  // FAM-17-1b (2026-11-30, developer decision): the old rule (deceased or born over 100 years ago) is gone. Any person in the family tree can be searched, and from 2026-11-30 (developer: a vanity search, the raw material for a story) the account owner too,
   // for Premium accounts that have ticked the consent box in THAT person's dialog (developer decision: once per person; stored in life_settings as research_consent_<person id>, withdrawable from the same box).
   // The person record has no place field, so a search can only use the name and the birth year. The log rows name the site or the choice, never the person (PRV-12).
   function _mpResearchOk(p) {
-    return !!(p && !p.is_owner && p.bucket === 'family');
+    return !!(p && (p.is_owner || p.bucket === 'family'));
   }
   // ── CONSENT-REC-01 / 02 (2026-11-30): every consent is recorded the moment it is pressed, in a permanent ledger ───────────────────────────
   // life_consents (NN_consent_ledger.sql, run it BEFORE this page) is append only: one row per consent given or withdrawn, with the exact wording on screen
@@ -32955,7 +32963,7 @@
       out.push({ site: 'ancestry', label: 'Ancestry', url: 'https://www.ancestry.com/search/?name=' + e(given) + '_' + e(sur) + (yr ? '&birth=' + yr : '') });
     }
     out.push({ site: 'trove', label: 'Trove (Australia)', url: 'https://trove.nla.gov.au/search/category/newspapers?keyword=' + e('"' + full + '"') });
-    out.push({ site: 'google', label: 'Google', url: 'https://www.google.com/search?q=' + e('"' + full + '"' + (yr ? ' ' + yr : '') + ' genealogy') });
+    out.push({ site: 'google', label: 'Google', url: 'https://www.google.com/search?q=' + e('"' + full + '"' + (p.is_owner ? '' : (yr ? ' ' + yr : '') + ' genealogy')) });   // yourself: just the name, a vanity search
     return out;
   }
   function _mpResearchCur() {
@@ -32970,6 +32978,9 @@
     var show = false;
     try { show = isPremium() && _mpResearchOk(person); } catch (e) { show = false; }
     if (!show) { try { mpResearchClose(); } catch (e) {} return; }
+    // The tick wording fits who is searched. The default is in the markup; for the account owner it says "my". The recorder reads whatever is on screen.
+    var wd = document.getElementById('mpResearchWording');
+    if (wd) { if (!wd.dataset.def) wd.dataset.def = wd.textContent; wd.textContent = person.is_owner ? 'I know that my name and birth year are used to search public websites (FamilySearch, WikiTree, Ancestry, Trove and Google) in my own browser, and I agree. LifeTold does not send anything itself.' : wd.dataset.def; }
     if (msg) msg.textContent = '';
     // Bind the box controls once.
     if (!tick.dataset.bound) {
