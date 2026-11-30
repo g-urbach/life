@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.421">
+  <meta name="lifetold-version" content="v7.422">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -4385,6 +4385,20 @@
         </div>
         <button id="mpProfileLinkBtn" type="button" style="display:none;width:100%;margin-top:8px;padding:9px;background:var(--surface);border:1px solid var(--gold);border-radius:8px;font-family:'Lato',sans-serif;font-size:0.8rem;color:var(--gold-dark);cursor:pointer">&#128279; Link to someone in my tree</button>
         <button id="mpProfileAdoptBtn" type="button" style="display:none;width:100%;margin-top:8px;padding:9px;background:var(--surface);border:1px solid var(--gold);border-radius:8px;font-family:'Lato',sans-serif;font-size:0.8rem;color:var(--gold-dark);cursor:pointer">&#127795; Add to my family tree</button>
+        <!-- FAM-17 stage 1: search links (Premium, any family-tree person except you, after a one-time consent tick) -->
+        <div id="mpProfileResearch" style="display:none;margin-top:10px;padding:10px 12px;background:var(--surface2);border-radius:8px">
+          <div style="font-size:0.72rem;font-weight:700;color:var(--text-light);letter-spacing:0.05em;text-transform:uppercase;margin-bottom:7px">&#128269; Search for records</div>
+          <label id="mpProfileResearchAsk" style="display:none;align-items:flex-start;gap:8px;font-size:0.78rem;color:var(--text);line-height:1.45;cursor:pointer">
+            <input type="checkbox" id="mpResearchConsentCheck" style="margin-top:3px;flex:0 0 auto">
+            <span>I know that this person&#8217;s name and birth year are used to search public websites (FamilySearch, WikiTree, Trove and Google) in my own browser, and I agree. LifeTold does not send anything itself.</span>
+          </label>
+          <div id="mpProfileResearchLinks" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+          <div id="mpProfileResearchMsg" role="status" style="font-size:0.72rem;color:var(--text-light);margin-top:6px"></div>
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-top:7px">
+            <div style="font-size:0.7rem;color:var(--text-light);line-height:1.45">Opens a search on another website. A match can be a different person with the same name, so check dates and places before you trust it.</div>
+            <button id="mpProfileResearchOff" type="button" style="display:none;flex:0 0 auto;padding:0;background:none;border:none;font-family:'Lato',sans-serif;font-size:0.7rem;color:var(--text-light);cursor:pointer;text-decoration:underline">Turn off</button>
+          </div>
+        </div>
         <!-- Write a memory — secondary text link style -->
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px">
           <button id="mpProfileWriteMemBtn" style="padding:0;background:none;border:none;font-family:'Lato',sans-serif;font-size:0.78rem;color:var(--gold-dark);cursor:pointer;text-decoration:underline;text-underline-offset:2px">
@@ -5469,7 +5483,7 @@
   // ⚠️  DEPLOY_NOTES must reference APP_VERSION constant — never a hardcoded string
   // ⚠️  LAST STEP before presenting file: grep old version, confirm zero stale refs
   // ═══════════════════════════════════════════════════════════════════════════════
-  const APP_VERSION = 'v7.421';
+  const APP_VERSION = 'v7.422';
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -10173,6 +10187,8 @@
       // Version text archive in life_disclaimer_versions — idempotent (ignore-duplicates if version already stored)
       fetch(DB_DISCLAIMER_URL, { method:'POST', headers:versionsHeaders, body: JSON.stringify({ version:version, text:text, created_at:now }) })
     ]);
+    // CONSENT-REC-02: the permanent record (life_settings above keeps only the latest acceptance)
+    _consentRecord('terms_privacy', true, text, { userId: cu.id, docVersion: version, context: { accepted_at: now } });
     dbg('DISCLAIMER', 'Acceptance saved: version='+version+' at='+now);
     window._pendingDisclaimerAcceptedAt = null;
     window._pendingDisclaimerVersion    = null;
@@ -11401,6 +11417,7 @@
     _emailNudge.frequency = _obEmailFreq;
     try { renderEmailPrefsUI(); } catch(e) {}
     logActivity('email_consent', 'onboarding: ' + _obEmailFreq, 'info', 'EMAIL');
+    _consentRecord('email_prompts', true, (document.getElementById('obEmailAsk') || {}).textContent, { context: { frequency: _obEmailFreq, source: 'onboarding' } });   // CONSENT-REC-02
     _obAfterStep6();
   }
 
@@ -11412,6 +11429,7 @@
       _emailNudge.enabled = false;
       try { renderEmailPrefsUI(); } catch(e) {}
       logActivity('email_consent_revoked', 'onboarding: changed mind', 'info', 'EMAIL');
+      _consentRecord('email_prompts', false, '', { context: { source: 'onboarding' } });   // CONSENT-REC-02
     }
     _obAfterStep6();
   }
@@ -13865,6 +13883,20 @@
     if (recPhotos.some(function(p) { return !p.entryId; }) || recAudios.some(function(a) { return !a.entryId; })) return true;
     if (_stagedVoiceArchives.some(function(t) { return t._st !== 'done'; })) return true;
     return !!(_userHasTyped && (_asEnough((document.getElementById('memAnswer') || {}).value) || _asTitleOk((document.getElementById('memTitle') || {}).value)));
+  }
+  // AUTOSAVE-BLANK-02 (2026-11-30, owner: 'Add memory means new'): tapping the Add Memory tab from another tab starts a BLANK memory when what is in the box is
+  // already saved (autosave owns it and nothing newer is waiting). Anything not saved yet is kept: it is flushed first, and the box is only cleared if that worked.
+  // Only the tab taps use this. The other ways in (a prompt, Edit with Gethro, a question from Gethro) prepare the box on purpose and are not touched.
+  function _memFreshOnTab() {
+    try {
+      var pm = document.getElementById('panel-memories');
+      if (!_asOwns()) return;                                   // nothing autosaved in the box (empty, short words, or an older memory open for editing)
+      if (pm && pm.classList.contains('active')) return;        // already on Add Memory: a second tap does not wipe what is on screen
+      if (_asIsSafe()) { memResetForm(); return; }
+      memAutosaveFlush(3000).then(function(ok) {
+        try { if (ok && _asOwns() && _asIsSafe()) memResetForm(); } catch (e) {}   // newer typing in the meantime makes it unsafe, so the box is left alone
+      }, function() {});
+    } catch (e) {}
   }
   // Everything on screen is already saved (used by the update bar)
   function _asIsSafe() {
@@ -23606,6 +23638,7 @@
       await saveEmailPrefKey('weekly_email_consent_at', new Date().toISOString());
       await saveEmailPrefKey('weekly_email_consent_source', 'settings');
     }
+    _consentRecord('email_prompts', !!_emailNudge.enabled, _emailNudge.enabled ? 'Settings: periodic story prompt emails switched on' : '', { context: { frequency: _emailNudge.frequency, source: 'settings' } });   // CONSENT-REC-02
     var statusEl = document.getElementById('emailNudgeStatus');
     if (statusEl) {
       var msg = _emailNudge.enabled ? '✓ Periodic prompts on!' : 'Prompts turned off.';
@@ -32761,6 +32794,7 @@
     if (_lkb) { var _isl = null; try { _isl = _mpIslandOf(personId); } catch (e) {} _lkb.style.display = _isl ? '' : 'none'; }
     var _adb = document.getElementById('mpProfileAdoptBtn');   // DIR-IMPORT-01: a person who is in My People but not in the tree
     if (_adb) _adb.style.display = (person.bucket === 'family' || person.is_owner) ? 'none' : '';
+    try { _mpResearchLinks(person); } catch (e) {}   // FAM-17 stage 1
     document.getElementById('mpProfileName').textContent = person.name || '—';
     document.getElementById('mpProfileMentionName').textContent = person.name || '';
 
@@ -32811,6 +32845,171 @@
     requestAnimationFrame(function() {
       document.getElementById('mpProfileBackdrop').style.opacity = '1';
       document.getElementById('mpProfileDrawer').style.transform = 'translateX(0)';
+    });
+  }
+
+  // ── FAM-17 stage 1 (2026-11-30): search links on a person ───────────────────────────────────────────────────────────────────────────────
+  // Opens a prefilled search on a public site in a new tab. Nothing is sent from the app, no AI is used, no cost. The person signs in to those sites themselves.
+  // FAM-17-1b (2026-11-30, developer decision): the old rule (deceased or born over 100 years ago) is gone. Any person in the family tree except the account owner can be searched,
+  // for Premium accounts that have ticked the consent box in THAT person's dialog (developer decision: once per person; stored in life_settings as research_consent_<person id>, withdrawable from the same box).
+  // The person record has no place field, so a search can only use the name and the birth year. The log rows name the site or the choice, never the person (PRV-12).
+  function _mpResearchOk(p) {
+    return !!(p && !p.is_owner && p.bucket === 'family');
+  }
+  // ── CONSENT-REC-01 / 02 (2026-11-30): every consent is recorded the moment it is pressed, in a permanent ledger ───────────────────────────
+  // life_consents (NN_consent_ledger.sql, run it BEFORE this page) is append only: one row per consent given or withdrawn, with the exact wording on screen
+  // (capped at 2000 characters), what it was about, the Terms version where there is one, a little context (app version, platform, browser) and a time set by the
+  // database. The activity log gets a row too (consent_given or consent_withdrawn) that names the kind only, never a person, a name or a link.
+  // opts: userId (the share page passes its own user), docVersion, subjectType, subjectId, context (small object). Returns true only if the ledger row was written.
+  // It never throws.
+  async function _consentRecord(kind, given, text, opts) {
+    opts = opts || {};
+    var ok = false;
+    try {
+      var uid = opts.userId || (currentUser && currentUser.id);
+      if (uid) {
+        var ua = navigator.userAgent || '';
+        var ctx = Object.assign({ app_version: (typeof APP_VERSION === 'string') ? APP_VERSION : null, platform: /iPhone|iPad|iPod|Android/i.test(ua) ? 'mobile' : 'desktop', user_agent: ua.slice(0, 200) }, opts.context || {});
+        var res = await fetch(SUPABASE_URL + '/rest/v1/life_consents', {
+          method: 'POST',
+          headers: { ...getAuthHeaders(), 'Prefer': 'return=minimal', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_id: uid, kind: kind, given: !!given,
+            wording: String(text || '').replace(/\s+/g, ' ').trim().slice(0, 2000) || null,
+            doc_version: opts.docVersion || null, subject_type: opts.subjectType || null, subject_id: opts.subjectId || null,
+            context: ctx, client_at: new Date().toISOString()
+          })
+        });
+        ok = res.ok;
+        if (!ok) logActivity('consent_record_failed', kind + ' HTTP ' + res.status, 'warn', 'PRV');
+      } else {
+        logActivity('consent_record_failed', kind + ' no user', 'warn', 'PRV');
+      }
+    } catch (e) {
+      logActivity('consent_record_failed', kind + ' ' + String(e && e.message || e), 'warn', 'PRV');
+    }
+    if (ok) logActivity(given ? 'consent_given' : 'consent_withdrawn', kind, 'info', 'PRV');
+    return ok;
+  }
+  // The ticks that only gated a button before. One listener on the document records each one when it is pressed (ticked or unticked by the person).
+  // A tick cleared by the page itself (a dialog reopening) fires no change event, so it is not recorded as a withdrawal.
+  function _consentTickChange(ev) {
+    var el = ev && ev.target;
+    if (!el || el.type !== 'checkbox' || !ev.isTrusted) return;
+    var map = { shareConsentConfirm: 'share_memory', storyShareConsent: 'share_story', treeShareConsent: 'share_tree', vrConsentCheck: 'voice_clone' };
+    var kind = map[el.id];
+    if (!kind) return;
+    var lab = el.closest('label') || document.querySelector('label[for="' + el.id + '"]');
+    _consentRecord(kind, el.checked, lab ? lab.textContent : '');
+  }
+  if (!window._consentTickBound) { window._consentTickBound = true; document.addEventListener('change', _consentTickChange); }
+
+  // FAM-17: the research consent is per person (the tick sits in that person's dialog). State is on window and created lazily (init() runs before later var
+  // declarations): window._mpResearchConsent[personId] is undefined = not read yet, false = no consent, true = ticked.
+  var _MP_RESEARCH_TEXT_ID = 'mpProfileResearchAsk';
+  async function _mpResearchConsentLoad(personId) {
+    window._mpResearchConsent = window._mpResearchConsent || {};
+    if (typeof window._mpResearchConsent[personId] !== 'undefined') return window._mpResearchConsent[personId];
+    try {
+      if (!currentUser) return null;
+      var res = await fetch(SUPABASE_URL + '/rest/v1/life_consents?user_id=eq.' + currentUser.id + '&kind=eq.research_search&subject_id=eq.' + encodeURIComponent(personId) + '&select=given&order=recorded_at.desc&limit=1', { headers: getAuthHeaders() });
+      if (!res.ok) { logActivity('research_consent_load_failed', 'HTTP ' + res.status, 'warn', 'PEOPLE'); return null; }
+      var rows = await res.json();
+      var g = !!(rows && rows.length && rows[0].given === true);   // the newest row decides, so a withdrawal after a tick counts
+      window._mpResearchConsent[personId] = g;
+      return g;
+    } catch (e) {
+      logActivity('research_consent_load_failed', String(e && e.message || e), 'warn', 'PEOPLE');
+      return null;
+    }
+  }
+  async function _mpResearchConsentSet(personId, on) {
+    var lab = document.getElementById(_MP_RESEARCH_TEXT_ID);
+    var ok = await _consentRecord('research_search', on, lab ? lab.textContent : '', { subjectType: 'person', subjectId: personId });
+    if (ok) { window._mpResearchConsent = window._mpResearchConsent || {}; window._mpResearchConsent[personId] = !!on; }
+    return ok;
+  }
+  function _mpResearchYear(p) {
+    var y = parseInt(p.birth_year, 10);
+    if (y) return String(y);
+    var m = /\b(1[0-9]{3}|20[0-9]{2})\b/.exec(String(p.birth_text || ''));
+    return m ? m[1] : '';
+  }
+  function _mpResearchUrls(p) {
+    var parts = String(p.name || '').replace(/\([^)]*\)/g, ' ').replace(/["]/g, ' ').split(/\s+/).filter(Boolean);
+    if (!parts.length) return [];
+    var yr = _mpResearchYear(p), e = encodeURIComponent;
+    var full = parts.join(' '), out = [];
+    if (parts.length >= 2) {
+      var given = parts[0], sur = parts[parts.length - 1];
+      out.push({ site: 'familysearch', label: 'FamilySearch', url: 'https://www.familysearch.org/search/record/results?q.givenName=' + e(given) + '&q.surname=' + e(sur) + (yr ? '&q.birthLikeDate.from=' + yr + '&q.birthLikeDate.to=' + yr : '') });
+      out.push({ site: 'wikitree', label: 'WikiTree', url: 'https://www.wikitree.com/index.php?title=Special:SearchPerson&wpFirst=' + e(given) + '&wpLast=' + e(sur) + (yr ? '&wpBirthDate=' + ('0000' + yr).slice(-4) + '-00-00&date_spread=2' : '') + '&wpSearch=1' });
+    }
+    out.push({ site: 'trove', label: 'Trove (Australia)', url: 'https://trove.nla.gov.au/search/category/newspapers?keyword=' + e('"' + full + '"') });
+    out.push({ site: 'google', label: 'Google', url: 'https://www.google.com/search?q=' + e('"' + full + '"' + (yr ? ' ' + yr : '') + ' genealogy') });
+    return out;
+  }
+  function _mpResearchCur() {
+    return (_mpPeople || []).filter(function(x) { return x.id === _mpProfilePersonId; })[0] || null;
+  }
+  function _mpResearchLinks(person) {
+    var box = document.getElementById('mpProfileResearch'), host = document.getElementById('mpProfileResearchLinks');
+    var ask = document.getElementById('mpProfileResearchAsk'), tick = document.getElementById('mpResearchConsentCheck');
+    var offb = document.getElementById('mpProfileResearchOff'), msg = document.getElementById('mpProfileResearchMsg');
+    if (!box || !host || !ask || !tick || !offb) return;
+    host.innerHTML = '';
+    var show = false;
+    try { show = isPremium() && _mpResearchOk(person); } catch (e) { show = false; }
+    box.style.display = show ? '' : 'none';
+    if (!show) return;
+    if (msg) msg.textContent = '';
+    // Bind the box controls once.
+    if (!tick.dataset.bound) {
+      tick.dataset.bound = '1';
+      tick.addEventListener('change', async function() {
+        tick.disabled = true;
+        var cur = _mpResearchCur();
+        var ok = cur ? await _mpResearchConsentSet(cur.id, tick.checked) : false;
+        tick.disabled = false;
+        if (!ok) { tick.checked = !tick.checked; var m = document.getElementById('mpProfileResearchMsg'); if (m) m.textContent = 'Could not save that. Please try again.'; return; }
+        if (cur) _mpResearchLinks(cur);
+      });
+      offb.addEventListener('click', async function() {
+        offb.disabled = true;
+        var cur0 = _mpResearchCur();
+        var ok = cur0 ? await _mpResearchConsentSet(cur0.id, false) : false;
+        offb.disabled = false;
+        if (!ok) { var m = document.getElementById('mpProfileResearchMsg'); if (m) m.textContent = 'Could not save that. Please try again.'; return; }
+        var cur = _mpResearchCur();
+        if (cur) _mpResearchLinks(cur);
+      });
+    }
+    var consent = (window._mpResearchConsent || {})[person.id];
+    if (typeof consent === 'undefined') {
+      // Not read yet: show nothing but the heading, read it once, then draw again if the same person is still open.
+      ask.style.display = 'none'; offb.style.display = 'none';
+      var pid = person.id;
+      _mpResearchConsentLoad(pid).then(function(v) {
+        if (v === null) { if (msg) msg.textContent = 'Could not check this person\'s search setting. Close this person and open them again.'; return; }
+        if (_mpProfilePersonId === pid) _mpResearchLinks(person);
+      });
+      return;
+    }
+    if (!consent) {
+      // Consent first: the links are not built at all until the box is ticked.
+      ask.style.display = 'flex';
+      offb.style.display = 'none';
+      tick.checked = false;
+      return;
+    }
+    ask.style.display = 'none';
+    offb.style.display = '';
+    _mpResearchUrls(person).forEach(function(l) {
+      var a = document.createElement('a');
+      a.href = l.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = l.label;
+      a.style.cssText = 'padding:6px 11px;background:var(--surface);border:1px solid var(--border);border-radius:16px;font-family:\'Lato\',sans-serif;font-size:0.78rem;color:var(--gold-dark);text-decoration:none';
+      a.addEventListener('click', function() { try { logActivity('research_link_opened', l.site, 'info', 'PEOPLE'); } catch (e) {} });
+      host.appendChild(a);
     });
   }
 
@@ -36030,7 +36229,7 @@
 
     // ── Desktop nav ───────────────────────────────────────────────────────
     on('navDashboard','click', function() { showPanel('dashboard', this, 0); });
-    on('navMemories', 'click', function() { showPanel('memories', this, 1); });
+    on('navMemories', 'click', function() { _memFreshOnTab(); showPanel('memories', this, 1); });   // AUTOSAVE-BLANK-02: Add Memory means a new memory
     on('navEntries',  'click', function() { _entriesTypeFilter=null;_entriesPersonFilter=null;showPanel('entries', this, 2); });
     on('navStory',    'click', function() { showPanel('story', this, 3); });
     on('navHelp',     'click', function() { showPanel('help', this, 4); });
@@ -36038,7 +36237,7 @@
 
     // ── Mobile tab bar ────────────────────────────────────────────────────
     on('tab-0','click', function() { showPanel('dashboard', null, 0); });
-    on('tab-1','click', function() { showPanel('memories', null, 1); });
+    on('tab-1','click', function() { _memFreshOnTab(); showPanel('memories', null, 1); });
     on('tab-2','click', function() { _entriesTypeFilter=null;_entriesPersonFilter=null;showPanel('entries', null, 2); });
     on('tab-3','click', function() { showPanel('story', null, 3); });
     on('tab-4','click', function() { showPanel('help', null, 4); });
