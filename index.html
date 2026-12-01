@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.419">
+  <meta name="lifetold-version" content="v7.425">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -4385,6 +4385,8 @@
         </div>
         <button id="mpProfileLinkBtn" type="button" style="display:none;width:100%;margin-top:8px;padding:9px;background:var(--surface);border:1px solid var(--gold);border-radius:8px;font-family:'Lato',sans-serif;font-size:0.8rem;color:var(--gold-dark);cursor:pointer">&#128279; Link to someone in my tree</button>
         <button id="mpProfileAdoptBtn" type="button" style="display:none;width:100%;margin-top:8px;padding:9px;background:var(--surface);border:1px solid var(--gold);border-radius:8px;font-family:'Lato',sans-serif;font-size:0.8rem;color:var(--gold-dark);cursor:pointer">&#127795; Add to my family tree</button>
+        <!-- FAM-17 stage 1: Premium, any family-tree person and you (a vanity search can start a story). The search, its consent tick and the links live in their own dialog (#mpResearchOverlay), not in this one. -->
+        <button id="mpProfileResearchBtn" type="button" style="display:none;width:100%;margin-top:8px;padding:9px;background:var(--surface);border:1px solid var(--gold);border-radius:8px;font-family:'Lato',sans-serif;font-size:0.8rem;color:var(--gold-dark);cursor:pointer">&#128269; Search for records</button>
         <!-- Write a memory — secondary text link style -->
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px">
           <button id="mpProfileWriteMemBtn" style="padding:0;background:none;border:none;font-family:'Lato',sans-serif;font-size:0.78rem;color:var(--gold-dark);cursor:pointer;text-decoration:underline;text-underline-offset:2px">
@@ -4668,6 +4670,26 @@
 </div>
 
 <!-- SHARE CONSENT DIALOG -->
+<!-- FAM-17 stage 1: Search for records, its own dialog (developer: it cluttered the person dialog). The ids inside are the ones the consent recorder and the deployer know. -->
+<div id="mpResearchOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:2000;align-items:center;justify-content:center;padding:20px">
+  <div id="mpProfileResearch" role="dialog" aria-modal="true" aria-labelledby="mpResearchTitle" style="background:var(--surface);border-radius:16px;padding:24px;max-width:420px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 8px 40px rgba(0,0,0,0.25)">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
+      <h3 id="mpResearchTitle" style="font-family:'Playfair Display',serif;font-size:1.15rem;font-weight:700;color:var(--text);margin:0">Search for records</h3>
+      <button id="mpResearchCloseBtn" type="button" aria-label="Close" style="background:none;border:none;font-size:1.3rem;cursor:pointer;color:var(--text-light);line-height:1;padding:0">&#10005;</button>
+    </div>
+    <p id="mpResearchName" style="font-size:0.85rem;color:var(--text-light);margin:0 0 14px"></p>
+    <label id="mpProfileResearchAsk" style="display:none;align-items:flex-start;gap:8px;font-size:0.8rem;color:var(--text);line-height:1.5;cursor:pointer;margin-bottom:12px">
+      <input type="checkbox" id="mpResearchConsentCheck" style="margin-top:3px;flex:0 0 auto">
+      <span id="mpResearchWording">I know that this person&#8217;s name and birth year are used to search public websites (FamilySearch, WikiTree, Ancestry, Trove and Google) in my own browser, and I agree. LifeTold does not send anything itself.</span>
+    </label>
+    <div id="mpProfileResearchLinks" style="display:flex;flex-wrap:wrap;gap:8px"></div>
+    <div id="mpProfileResearchMsg" role="status" style="font-size:0.75rem;color:var(--text-light);margin-top:8px"></div>
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-top:12px">
+      <div style="font-size:0.72rem;color:var(--text-light);line-height:1.45">Opens a search on another website. A match can be a different person with the same name, so check dates and places before you trust it. Some sites ask you to sign in or pay to open a record.</div>
+      <button id="mpProfileResearchOff" type="button" style="display:none;flex:0 0 auto;padding:0;background:none;border:none;font-family:'Lato',sans-serif;font-size:0.72rem;color:var(--text-light);cursor:pointer;text-decoration:underline">Turn off</button>
+    </div>
+  </div>
+</div>
 <div id="shareConsentOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:2000;align-items:center;justify-content:center;padding:20px">
   <div style="background:var(--surface);border-radius:16px;padding:28px 24px;max-width:420px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,0.25)">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
@@ -5469,7 +5491,7 @@
   // ⚠️  DEPLOY_NOTES must reference APP_VERSION constant — never a hardcoded string
   // ⚠️  LAST STEP before presenting file: grep old version, confirm zero stale refs
   // ═══════════════════════════════════════════════════════════════════════════════
-  const APP_VERSION = 'v7.419';
+  const APP_VERSION = 'v7.425';
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -6671,13 +6693,21 @@
     });
   }
 
-  function _spEnterTreeMode(ownerName, note) {
+  // SHARE-TITLE-01 (2026-11-30, developer): the tree title says how the owner is related to the person the link is for, when the server knows:
+  // "your second cousin's partner Geoff's family tree". ownerLabel is text from SHARE_PROXY (v3.97) such as "Second cousin's partner"; null or empty keeps the old title.
+  function _spTreeTitleText(ownerName, ownerLabel) {
+    var rel = String(ownerLabel || '').replace(/\s+/g, ' ').trim();
+    if (rel.length > 80) rel = '';
+    var relTxt = rel ? 'your ' + rel.charAt(0).toLowerCase() + rel.slice(1) + ' ' : '';
+    return '\uD83C\uDF33 ' + relTxt + ownerName + '\u2019s family tree';
+  }
+  function _spEnterTreeMode(ownerName, note, ownerLabel) {
     var scr = document.getElementById('shareScreen'); if (!scr) return;
     _spTreeMode = true;
     scr.classList.add('sp-tree');
     document.body.style.overflow = 'hidden';
     var title = document.getElementById('spTreeTitle');
-    if (title) title.textContent = '\uD83C\uDF33 ' + ownerName + '\u2019s family tree';
+    if (title) title.textContent = _spTreeTitleText(ownerName, ownerLabel);
 
     _shareApplyAuthorWords(!!note); _shareRememberName();
     var card = document.getElementById('shareTreeCard'), noteBtn = document.getElementById('spNoteBtn');
@@ -7314,7 +7344,7 @@
 
         document.getElementById('shareLoading').style.display = 'none';
         document.getElementById('shareContent').style.display = 'block';
-        _spEnterTreeMode(ownerT, data.note || '');     // FAM-11: before the render, so the tree is measured at full-screen size
+        _spEnterTreeMode(ownerT, data.note || '', data.ownerLabel || '');     // FAM-11: before the render, so the tree is measured at full-screen size
         _shareViewTrack({ type: 'tree' }, token);
 
         var expiryElT  = document.getElementById('shareExpiryWarning');
@@ -9411,6 +9441,7 @@
       var _dnav = (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || null;
       _diagPre.nav = _dnav ? _dnav.type : null;
     } catch (e) {}
+    _ltRestoreVerifier(_diagPre);   // AUTH-VERIFIER-01: before createClient, so the library finds the key when it exchanges the code
 
     sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON, {
       // PKCE: OAuth redirect returns a single-use ?code= instead of putting
@@ -9471,6 +9502,7 @@
         var _rfN = _ltAuthTrouble('google_return_failed', _oErr ? String(_oErr).slice(0, 160) : 'code present but no session (exchange failed)');
         try { await _ltAuthDiag('google_return_failed', _gsRes, _diagPre); } catch (e) {}
         _ltClearAuthStorage();
+        try { localStorage.removeItem('lt_pkce_backup'); } catch (e) {}
         history.replaceState(null, '', window.location.pathname);
         _ltEndSignInWait('failed');   // AUTH-WAIT-01: sign-in is offered again now that this one has failed
         if (_rfN >= 2) _ltAutoRepairAuth('Google return failed twice');
@@ -9698,6 +9730,7 @@
     const on = !!currentUser;
     if (on) {
       _ltEndSignInWait('signed_in');   // AUTH-WAIT-01
+      try { localStorage.removeItem('lt_pkce_backup'); } catch (e) {}   // AUTH-VERIFIER-01: signed in, the copy is no longer needed
       document.getElementById('landingScreen').style.display = 'none';
       document.getElementById('appShell').style.display = 'block';
       document.getElementById('userStatus').textContent = '✓ ' + currentUser.email;
@@ -9934,16 +9967,48 @@
       try { Object.keys(st).forEach(function(k) { if (/^sb-.+-auth-token/.test(k)) st.removeItem(k); }); } catch (e) {}
     });
   }
+
+  // AUTH-VERIFIER-01 (2026-11-30): the return from Google arrived with ?code= but NO saved sign-in key (prod 09:13:48: verifier=false, keys=0, no /auth/v1 call at all,
+  // so nothing could be exchanged; the same signature as 2026-11-27 and 2026-11-28 rows). The auth library's _removeSession() deletes the key (and so does a failed
+  // refresh or a sign out in ANY other open tab of the site, which share localStorage), and the phone has several stale tabs (13 queued lock requests at 09:13:48).
+  // So: save our own copy under a key the library never touches, at the moment the sign-in starts, and put it back on the return if it has gone.
+  function _ltBackupVerifier() {
+    try {
+      var k = Object.keys(localStorage).filter(function(x) { return /^sb-.+-auth-token-code-verifier$/.test(x); })[0];
+      if (k) localStorage.setItem('lt_pkce_backup', JSON.stringify({ k: k, v: localStorage.getItem(k), t: Date.now() }));
+    } catch (e) {}
+  }
+  function _ltRestoreVerifier(pre) {   // returns nothing; logs what it did
+    try {
+      if (!pre || !pre.code || pre.verifier) return;
+      var bk = null; try { bk = JSON.parse(localStorage.getItem('lt_pkce_backup') || 'null'); } catch (e) {}
+      var age = bk && bk.t ? Math.round((Date.now() - bk.t) / 1000) : null;
+      if (bk && bk.k && bk.v && age != null && age < 600 && /^sb-.+-auth-token-code-verifier$/.test(bk.k)) {
+        localStorage.setItem(bk.k, bk.v);
+        pre.verifier = 'restored';
+        logActivity('auth_verifier_restored', 'the sign-in key was missing on the return from Google; put back the copy saved ' + age + 's earlier', 'warn', 'AUTH');
+      } else {
+        logActivity('auth_verifier_missing', bk ? ('no usable copy (saved ' + age + 's earlier)') : 'no copy was saved (this browser did not start the sign-in, or the copy was removed)', 'warn', 'AUTH');
+      }
+    } catch (e) {}
+  }
+  function _ltGoToProvider(r) {
+    var url = r && r.data && r.data.url;
+    if (!url) return { error: { message: 'no sign-in address came back' } };
+    _ltBackupVerifier();
+    window.location.assign(url);
+    return r;
+  }
   async function _ltOAuth(provider, redirectTo) {
     // SHARE-ID-1: redirectTo is optional. The app passes nothing (back to the bare app, as before); a share page passes
     // its own address with ?share=TOKEN so the person comes back to the same link and the app does not open.
-    var opts = { provider: provider, options: { redirectTo: redirectTo || (window.location.origin + window.location.pathname) } };
+    var opts = { provider: provider, options: { redirectTo: redirectTo || (window.location.origin + window.location.pathname), skipBrowserRedirect: true } };   // AUTH-VERIFIER-01: we do the redirect ourselves (_ltGoToProvider), after saving a copy of the sign-in key
     function limit(p, ms) {
       return Promise.race([p, new Promise(function(res) { setTimeout(function() { res({ error: { message: 'no answer after ' + ms + 'ms', _timeout: true } }); }, ms); })]);
     }
     var r;
     try { r = await limit(sb.auth.signInWithOAuth(opts), 7000); } catch (e) { r = { error: e }; try { logActivity('oauth_exception', provider + ' (try 1): ' + String((e && e.message) || e), 'warn', 'AUTH'); } catch (_) {} }
-    if (!r || !r.error) return r || {};
+    if (!r || !r.error) return _ltGoToProvider(r);
     logActivity('oauth_retry', provider + ': ' + String(r.error.message || r.error), 'warn', 'AUTH');
     try {   // second try: clean saved auth data + a fresh client that does not use the stuck one
       _ltClearAuthStorage();
@@ -9958,6 +10023,7 @@
     } else {
       logActivity('oauth_recovered', provider, 'warn', 'AUTH');
       notifyDev('warn', 'AUTH', 'Sign-in button was stuck; recovered by automatic retry (' + _ltAuthEnv() + ')');
+      return _ltGoToProvider(r);
     }
     return r || {};
   }
@@ -10137,6 +10203,8 @@
       // Version text archive in life_disclaimer_versions — idempotent (ignore-duplicates if version already stored)
       fetch(DB_DISCLAIMER_URL, { method:'POST', headers:versionsHeaders, body: JSON.stringify({ version:version, text:text, created_at:now }) })
     ]);
+    // CONSENT-REC-02: the permanent record (life_settings above keeps only the latest acceptance)
+    _consentRecord('terms_privacy', true, text, { userId: cu.id, docVersion: version, context: { accepted_at: now } });
     dbg('DISCLAIMER', 'Acceptance saved: version='+version+' at='+now);
     window._pendingDisclaimerAcceptedAt = null;
     window._pendingDisclaimerVersion    = null;
@@ -11365,6 +11433,7 @@
     _emailNudge.frequency = _obEmailFreq;
     try { renderEmailPrefsUI(); } catch(e) {}
     logActivity('email_consent', 'onboarding: ' + _obEmailFreq, 'info', 'EMAIL');
+    _consentRecord('email_prompts', true, (document.getElementById('obEmailAsk') || {}).textContent, { context: { frequency: _obEmailFreq, source: 'onboarding' } });   // CONSENT-REC-02
     _obAfterStep6();
   }
 
@@ -11376,6 +11445,7 @@
       _emailNudge.enabled = false;
       try { renderEmailPrefsUI(); } catch(e) {}
       logActivity('email_consent_revoked', 'onboarding: changed mind', 'info', 'EMAIL');
+      _consentRecord('email_prompts', false, '', { context: { source: 'onboarding' } });   // CONSENT-REC-02
     }
     _obAfterStep6();
   }
@@ -13418,39 +13488,9 @@
   var _draftSaving         = false;  // debounce guard — prevent overlapping upserts
 
   async function draftSave() {
-    if (!currentUser) return;
-    if (_draftSaving) return;
-    if (_asOwns()) return;   // MEM-VERSIONS-01A: the entry itself is the saved copy now; a draft as well would be restored as a duplicate
-    var title  = document.getElementById('memTitle')  ? document.getElementById('memTitle').value  : '';
-    var answer = document.getElementById('memAnswer') ? document.getElementById('memAnswer').value : '';
-    // DRAFT-01 (2026-10-22): the empty-form check used to come BEFORE the "has the user typed" check, so on
-    // the Add Memory tab with an empty form this sent a DELETE to life_drafts every 3 seconds, forever (the
-    // endless 204s in the API logs). It could also delete a draft saved from another device before it was
-    // restored here. Now nothing is touched until this session has typed something, and an emptied form
-    // clears the saved draft once (then waits for the next typing).
-    if (!_userHasTyped) return;
-    if (!title.trim() && !answer.trim()) { _userHasTyped = false; draftClear(); return; }
-    var draft = {
-      title:         title,
-      answer:        answer,
-      chapter:       getFieldVal('recTagChapter', 'recTagChapterCustom'),
-      era:           getFieldVal('recTagYear',    'recTagYearCustom'),
-      date:          getFieldVal2('recTagDate'),
-      location:      getFieldVal2('recTagLocation'),
-      people:        getFieldVal2('recTagPeople'),
-      reference:     getFieldVal2('recTagRef'),
-      reference_url: getFieldVal2('recTagRefUrl'),
-      ts:            Date.now()
-    };
-    _draftSaving = true;
-    try {
-      await fetch(DB_URL.replace('/life_entries', '/life_drafts'), {
-        method: 'POST',
-        headers: { ...getAuthHeaders(), 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify({ user_id: currentUser.id, content: draft, updated_at: new Date().toISOString() })
-      });
-    } catch(e) { dbg('DRAFT', 'draftSave failed: ' + e); logActivity('draft_warn', String(e && e.message || e), 'warn', 'DRAFT'); }
-    _draftSaving = false;
+    // DRAFTS-GONE-01 (2026-11-30, owner: 'I do not like the idea of drafts any more. People can handle losing 3 words'): no draft row is written any more.
+    // A memory with a few words (or any title) is a real entry through autosave; under that nothing is kept. Old rows are still read once, by draftRestore.
+    // (The call sites stay: draftSave() is called from the AI fix and accept paths and is now a no-op.)
   }
 
   async function draftClear() {
@@ -13482,21 +13522,16 @@
         catch (pe) { logActivity('draft_warn', 'draft content is not JSON, left alone: ' + String(pe && pe.message || pe), 'warn', 'DRAFT'); return; }
       }
     } catch(e) { dbg('DRAFT', 'draftRestore fetch failed: ' + e); logActivity('draft_warn', String(e && e.message || e), 'warn', 'DRAFT'); return; }
-    // MEM-VERSIONS-01A (Helen): a marker row {entry_id} means that memory is already saved as an entry and was never finished.
-    // Put it back in the box and carry on saving it; if the entry is gone, drop the marker.
-    var _resumeId = null, _resumeUpd = null;
+    // AUTOSAVE-BLANK-01 (2026-11-30, owner on UAT: the toast 'Your memory is back. It was already saved.' made no sense and Add Memory showed the last memory instead of a blank
+    // box): a marker row {entry_id} means that memory is ALREADY saved as an entry (autosave) and was never finished with Save and close or New entry. Many people never tap those.
+    // It is in My Memories, so it is not put back in the box: Add Memory starts blank and no message is shown. The marker is only removed.
     if (d && d.entry_id) {
-      try {
-        var _er = await fetch(DB_URL + '?id=eq.' + encodeURIComponent(d.entry_id) + '&user_id=eq.' + currentUser.id
-          + '&select=id,title,answer,chapter,era,date,people,location,reference,reference_url,updated_at&limit=1', { headers: getAuthHeaders() });
-        var _en = (await _er.json() || [])[0];
-        if (!_en) { draftClear(); return; }
-        _resumeId = _en.id; _resumeUpd = _en.updated_at || null;
-        d = { title: _en.title || '', answer: _en.answer || '', chapter: _en.chapter, era: _en.era, date: _en.date,
-              people: _en.people, location: _en.location, reference: _en.reference, reference_url: _en.reference_url };
-      } catch (e) { logActivity('autosave_resume_failed', String(e && e.message || e), 'warn', 'MEM'); return; }
+      draftClear();
+      try { logActivity('autosave_marker_cleared', 'an unfinished memory is already in My Memories; Add Memory starts blank', 'info', 'MEM'); } catch (e) {}
+      return;
     }
-    if (!d || (!d.title && !d.answer)) { draftClear(); return; }
+    // DRAFTS-GONE-01: an old draft too small to be a memory (under 3 words / 15 characters and no title) is dropped, with no message and nothing put in the box
+    if (!d || !(_asEnough(d.answer) || _asTitleOk(d.title))) { draftClear(); return; }
     if (d.title  && document.getElementById('memTitle'))  document.getElementById('memTitle').value  = d.title;
     if (d.answer && document.getElementById('memAnswer')) document.getElementById('memAnswer').value = d.answer;
     restoreSelectOrCustom('recTagChapter', 'recTagChapterCustom', d.chapter);
@@ -13529,17 +13564,15 @@
       renderTagChipManager('recRefChips', items.map(function(i){ return i.label; }), 'references', 'rec', null);
     }
     memCheckButtons();
-    if (_resumeId) {
-      _as.id = _resumeId; _memEditEntryId = _resumeId; _userHasTyped = true; _as.upd = _resumeUpd;
-      try { _as.sig = _asBuild().sig; } catch (e) { logActivity('autosave_resume_failed', 'sig: ' + String(e && e.message || e), 'warn', 'MEM'); }
-      _asStatus('quiet');
-      toast('📝 Your memory is back. It was already saved.');
-      return;
-    }
     // MEM-VERSIONS-01A (Helen): a draft with a few words is saved as a real entry right now; the draft row is deleted only after that worked
     var _adopted = false;
-    try { if (_asEnough(d.answer)) _adopted = await memAutosaveAdopt('draft'); } catch (e) { logActivity('autosave_adopt_failed', String(e && e.message || e), 'warn', 'MEM'); }
-    toast(_adopted ? '📝 Your unsaved memory is back, and it is now saved' : '📝 Draft restored — your unsaved memory is back');
+    try { _adopted = await memAutosaveAdopt('draft'); } catch (e) { logActivity('autosave_adopt_failed', String(e && e.message || e), 'warn', 'MEM'); }
+    if (_adopted) {   // AUTOSAVE-BLANK-01: an old draft that is now saved as a memory is in My Memories; the box starts blank
+      try { memResetForm(); } catch (e) { logActivity('autosave_adopt_reset_failed', String(e && e.message || e), 'warn', 'MEM'); }
+      toast('📝 A memory you had not finished is now saved in My Memories');
+      return;
+    }
+    toast('📝 Draft restored — your unsaved memory is back');
   }
 
   // Helper: get value from a select+custom-input pair
@@ -13589,6 +13622,8 @@
     if (!a) return false;
     return a.split(/\s+/).filter(Boolean).length >= AS_MIN_WORDS || a.length >= AS_MIN_CHARS;
   }
+  // DRAFTS-GONE-01 (2026-11-30, owner): any title at all, however short, makes the memory a real entry (a title says the person means to keep it).
+  function _asTitleOk(title) { return String(title || '').trim().length > 0; }
   function _asOwns() { return !!(_as.id && _memEditEntryId === _as.id); }
 
   function _asStatus(kind) {
@@ -13655,8 +13690,8 @@
   }
 
   // The draft row (life_drafts, one per person) stops holding a COPY of the text once the entry exists. It only says which memory is unfinished,
-  // so that when the person comes back (any device) that memory is put back in the box and carries on saving. Save and close and New
-  // entry delete it (memResetForm calls draftClear). A person like Helen who rarely taps Save finds her words in the box, as she always did.
+  // (AUTOSAVE-BLANK-01 2026-11-30: it is no longer put back in the box on the next start; the next start only removes the marker, and the memory is in My Memories.)
+  // Save and close and New entry delete it (memResetForm calls draftClear).
   async function _asMarkDraft(eid) {
     try {
       var mres = await _asFetch(DB_URL.replace('/life_entries', '/life_drafts'),
@@ -13678,7 +13713,7 @@
     // an emptied box never overwrites the saved text with a placeholder; an empty memory is discarded on leaving (A4, memAutosaveTryDiscard)
     if (owns && !b.answer && !b.title) return 'same';
     var _hasMedia = (recPhotos.length + recAudios.length) > 0;   // A2: adding a photo or recording is enough to start the memory
-    if (!owns && !_hasMedia && (!_userHasTyped || !_asEnough(b.answer))) return 'short';
+    if (!owns && !_hasMedia && (!_userHasTyped || !(_asEnough(b.answer) || _asTitleOk(b.title)))) return 'short';
     if (!navigator.onLine) { _asFailed('offline'); return 'offline'; }
     var gen = _as.gen;
     _as.busy = true; _asStatus('saving');
@@ -13777,7 +13812,7 @@
         key = _as.id;
         item = { _method: 'PATCH', _url: DB_URL + '?id=eq.' + key + '&user_id=eq.' + currentUser.id, _entryId: key, data: _asPatchOf(b) };
       } else {
-        if (!_userHasTyped || !_asEnough(b.answer)) return;   // under the threshold nothing is kept, as before
+        if (!_userHasTyped || !(_asEnough(b.answer) || _asTitleOk(b.title))) return;   // under the threshold (and no title) nothing is kept
         key = 'new';
         var old = q.find(function(it) { return it._asSid === _asSid && it._asKey === 'new'; });
         item = { _method: 'POST', _url: DB_URL, data: _asRowOf(b, old && old.data && old.data.timestamp) };   // the first timestamp stays
@@ -13863,7 +13898,21 @@
   function _asAtRisk() {
     if (recPhotos.some(function(p) { return !p.entryId; }) || recAudios.some(function(a) { return !a.entryId; })) return true;
     if (_stagedVoiceArchives.some(function(t) { return t._st !== 'done'; })) return true;
-    return !!(_userHasTyped && _asEnough((document.getElementById('memAnswer') || {}).value));
+    return !!(_userHasTyped && (_asEnough((document.getElementById('memAnswer') || {}).value) || _asTitleOk((document.getElementById('memTitle') || {}).value)));
+  }
+  // AUTOSAVE-BLANK-02 (2026-11-30, owner: 'Add memory means new'): tapping the Add Memory tab from another tab starts a BLANK memory when what is in the box is
+  // already saved (autosave owns it and nothing newer is waiting). Anything not saved yet is kept: it is flushed first, and the box is only cleared if that worked.
+  // Only the tab taps use this. The other ways in (a prompt, Edit with Gethro, a question from Gethro) prepare the box on purpose and are not touched.
+  function _memFreshOnTab() {
+    try {
+      var pm = document.getElementById('panel-memories');
+      if (!_asOwns()) return;                                   // nothing autosaved in the box (empty, short words, or an older memory open for editing)
+      if (pm && pm.classList.contains('active')) return;        // already on Add Memory: a second tap does not wipe what is on screen
+      if (_asIsSafe()) { memResetForm(); return; }
+      memAutosaveFlush(3000).then(function(ok) {
+        try { if (ok && _asOwns() && _asIsSafe()) memResetForm(); } catch (e) {}   // newer typing in the meantime makes it unsafe, so the box is left alone
+      }, function() {});
+    } catch (e) {}
   }
   // Everything on screen is already saved (used by the update bar)
   function _asIsSafe() {
@@ -23605,6 +23654,7 @@
       await saveEmailPrefKey('weekly_email_consent_at', new Date().toISOString());
       await saveEmailPrefKey('weekly_email_consent_source', 'settings');
     }
+    _consentRecord('email_prompts', !!_emailNudge.enabled, _emailNudge.enabled ? 'Settings: periodic story prompt emails switched on' : '', { context: { frequency: _emailNudge.frequency, source: 'settings' } });   // CONSENT-REC-02
     var statusEl = document.getElementById('emailNudgeStatus');
     if (statusEl) {
       var msg = _emailNudge.enabled ? '✓ Periodic prompts on!' : 'Prompts turned off.';
@@ -32760,6 +32810,7 @@
     if (_lkb) { var _isl = null; try { _isl = _mpIslandOf(personId); } catch (e) {} _lkb.style.display = _isl ? '' : 'none'; }
     var _adb = document.getElementById('mpProfileAdoptBtn');   // DIR-IMPORT-01: a person who is in My People but not in the tree
     if (_adb) _adb.style.display = (person.bucket === 'family' || person.is_owner) ? 'none' : '';
+    try { _mpResearchButton(person); } catch (e) {}   // FAM-17 stage 1: shows the Search for records button (the dialog does the rest)
     document.getElementById('mpProfileName').textContent = person.name || '—';
     document.getElementById('mpProfileMentionName').textContent = person.name || '';
 
@@ -32811,6 +32862,206 @@
       document.getElementById('mpProfileBackdrop').style.opacity = '1';
       document.getElementById('mpProfileDrawer').style.transform = 'translateX(0)';
     });
+  }
+
+  // ── FAM-17 stage 1 (2026-11-30): search links on a person ───────────────────────────────────────────────────────────────────────────────
+  // Opens a prefilled search on a public site in a new tab. Nothing is sent from the app, no AI is used, no cost. The person signs in to those sites themselves.
+  // FAM-17-1b (2026-11-30, developer decision): the old rule (deceased or born over 100 years ago) is gone. Any person in the family tree can be searched, and from 2026-11-30 (developer: a vanity search, the raw material for a story) the account owner too,
+  // for Premium accounts that have ticked the consent box in THAT person's dialog (developer decision: once per person; stored in life_settings as research_consent_<person id>, withdrawable from the same box).
+  // The person record has no place field, so a search can only use the name and the birth year. The log rows name the site or the choice, never the person (PRV-12).
+  function _mpResearchOk(p) {
+    return !!(p && (p.is_owner || p.bucket === 'family'));
+  }
+  // ── CONSENT-REC-01 / 02 (2026-11-30): every consent is recorded the moment it is pressed, in a permanent ledger ───────────────────────────
+  // life_consents (NN_consent_ledger.sql, run it BEFORE this page) is append only: one row per consent given or withdrawn, with the exact wording on screen
+  // (capped at 2000 characters), what it was about, the Terms version where there is one, a little context (app version, platform, browser) and a time set by the
+  // database. The activity log gets a row too (consent_given or consent_withdrawn) that names the kind only, never a person, a name or a link.
+  // opts: userId (the share page passes its own user), docVersion, subjectType, subjectId, context (small object). Returns true only if the ledger row was written.
+  // It never throws.
+  async function _consentRecord(kind, given, text, opts) {
+    opts = opts || {};
+    var ok = false;
+    try {
+      var uid = opts.userId || (currentUser && currentUser.id);
+      if (uid) {
+        var ua = navigator.userAgent || '';
+        var ctx = Object.assign({ app_version: (typeof APP_VERSION === 'string') ? APP_VERSION : null, platform: /iPhone|iPad|iPod|Android/i.test(ua) ? 'mobile' : 'desktop', user_agent: ua.slice(0, 200) }, opts.context || {});
+        var res = await fetch(SUPABASE_URL + '/rest/v1/life_consents', {
+          method: 'POST',
+          headers: { ...getAuthHeaders(), 'Prefer': 'return=minimal', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_id: uid, kind: kind, given: !!given,
+            wording: String(text || '').replace(/\s+/g, ' ').trim().slice(0, 2000) || null,
+            doc_version: opts.docVersion || null, subject_type: opts.subjectType || null, subject_id: opts.subjectId || null,
+            context: ctx, client_at: new Date().toISOString()
+          })
+        });
+        ok = res.ok;
+        if (!ok) logActivity('consent_record_failed', kind + ' HTTP ' + res.status, 'warn', 'PRV');
+      } else {
+        logActivity('consent_record_failed', kind + ' no user', 'warn', 'PRV');
+      }
+    } catch (e) {
+      logActivity('consent_record_failed', kind + ' ' + String(e && e.message || e), 'warn', 'PRV');
+    }
+    if (ok) logActivity(given ? 'consent_given' : 'consent_withdrawn', kind, 'info', 'PRV');
+    return ok;
+  }
+  // The ticks that only gated a button before. One listener on the document records each one when it is pressed (ticked or unticked by the person).
+  // A tick cleared by the page itself (a dialog reopening) fires no change event, so it is not recorded as a withdrawal.
+  function _consentTickChange(ev) {
+    var el = ev && ev.target;
+    if (!el || el.type !== 'checkbox' || !ev.isTrusted) return;
+    var map = { shareConsentConfirm: 'share_memory', storyShareConsent: 'share_story', treeShareConsent: 'share_tree', vrConsentCheck: 'voice_clone' };
+    var kind = map[el.id];
+    if (!kind) return;
+    var lab = el.closest('label') || document.querySelector('label[for="' + el.id + '"]');
+    _consentRecord(kind, el.checked, lab ? lab.textContent : '');
+  }
+  if (!window._consentTickBound) { window._consentTickBound = true; document.addEventListener('change', _consentTickChange); }
+
+  // FAM-17: the research consent is per person (the tick sits in that person's dialog). State is on window and created lazily (init() runs before later var
+  // declarations): window._mpResearchConsent[personId] is undefined = not read yet, false = no consent, true = ticked.
+  var _MP_RESEARCH_TEXT_ID = 'mpProfileResearchAsk';
+  async function _mpResearchConsentLoad(personId) {
+    window._mpResearchConsent = window._mpResearchConsent || {};
+    if (typeof window._mpResearchConsent[personId] !== 'undefined') return window._mpResearchConsent[personId];
+    try {
+      if (!currentUser) return null;
+      var res = await fetch(SUPABASE_URL + '/rest/v1/life_consents?user_id=eq.' + currentUser.id + '&kind=eq.research_search&subject_id=eq.' + encodeURIComponent(personId) + '&select=given&order=recorded_at.desc&limit=1', { headers: getAuthHeaders() });
+      if (!res.ok) { logActivity('research_consent_load_failed', 'HTTP ' + res.status, 'warn', 'PEOPLE'); return null; }
+      var rows = await res.json();
+      var g = !!(rows && rows.length && rows[0].given === true);   // the newest row decides, so a withdrawal after a tick counts
+      window._mpResearchConsent[personId] = g;
+      return g;
+    } catch (e) {
+      logActivity('research_consent_load_failed', String(e && e.message || e), 'warn', 'PEOPLE');
+      return null;
+    }
+  }
+  async function _mpResearchConsentSet(personId, on) {
+    var lab = document.getElementById(_MP_RESEARCH_TEXT_ID);
+    var ok = await _consentRecord('research_search', on, lab ? lab.textContent : '', { subjectType: 'person', subjectId: personId });
+    if (ok) { window._mpResearchConsent = window._mpResearchConsent || {}; window._mpResearchConsent[personId] = !!on; }
+    return ok;
+  }
+  function _mpResearchYear(p) {
+    var y = parseInt(p.birth_year, 10);
+    if (y) return String(y);
+    var m = /\b(1[0-9]{3}|20[0-9]{2})\b/.exec(String(p.birth_text || ''));
+    return m ? m[1] : '';
+  }
+  function _mpResearchUrls(p) {
+    var parts = String(p.name || '').replace(/\([^)]*\)/g, ' ').replace(/["]/g, ' ').split(/\s+/).filter(Boolean);
+    if (!parts.length) return [];
+    var yr = _mpResearchYear(p), e = encodeURIComponent;
+    var full = parts.join(' '), out = [];
+    if (parts.length >= 2) {
+      var given = parts[0], sur = parts[parts.length - 1];
+      out.push({ site: 'familysearch', label: 'FamilySearch', url: 'https://www.familysearch.org/search/record/results?q.givenName=' + e(given) + '&q.surname=' + e(sur) + (yr ? '&q.birthLikeDate.from=' + yr + '&q.birthLikeDate.to=' + yr : '') });
+      out.push({ site: 'wikitree', label: 'WikiTree', url: 'https://www.wikitree.com/index.php?title=Special:SearchPerson&wpFirst=' + e(given) + '&wpLast=' + e(sur) + (yr ? '&wpBirthDate=' + ('0000' + yr).slice(-4) + '-00-00&date_spread=2' : '') + '&wpSearch=1' });
+      out.push({ site: 'ancestry', label: 'Ancestry', url: 'https://www.ancestry.com/search/?name=' + e(given) + '_' + e(sur) + (yr ? '&birth=' + yr : '') });
+    }
+    out.push({ site: 'trove', label: 'Trove (Australia)', url: 'https://trove.nla.gov.au/search/category/newspapers?keyword=' + e('"' + full + '"') });
+    out.push({ site: 'google', label: 'Google', url: 'https://www.google.com/search?q=' + e('"' + full + '"' + (p.is_owner ? '' : (yr ? ' ' + yr : '') + ' genealogy')) });   // yourself: just the name, a vanity search
+    return out;
+  }
+  function _mpResearchCur() {
+    return (_mpPeople || []).filter(function(x) { return x.id === _mpProfilePersonId; })[0] || null;
+  }
+  function _mpResearchLinks(person) {
+    var box = document.getElementById('mpProfileResearch'), host = document.getElementById('mpProfileResearchLinks');
+    var ask = document.getElementById('mpProfileResearchAsk'), tick = document.getElementById('mpResearchConsentCheck');
+    var offb = document.getElementById('mpProfileResearchOff'), msg = document.getElementById('mpProfileResearchMsg');
+    if (!box || !host || !ask || !tick || !offb) return;
+    host.innerHTML = '';
+    var show = false;
+    try { show = isPremium() && _mpResearchOk(person); } catch (e) { show = false; }
+    if (!show) { try { mpResearchClose(); } catch (e) {} return; }
+    // The tick wording fits who is searched. The default is in the markup; for the account owner it says "my". The recorder reads whatever is on screen.
+    var wd = document.getElementById('mpResearchWording');
+    if (wd) { if (!wd.dataset.def) wd.dataset.def = wd.textContent; wd.textContent = person.is_owner ? 'I know that my name and birth year are used to search public websites (FamilySearch, WikiTree, Ancestry, Trove and Google) in my own browser, and I agree. LifeTold does not send anything itself.' : wd.dataset.def; }
+    if (msg) msg.textContent = '';
+    // Bind the box controls once.
+    if (!tick.dataset.bound) {
+      tick.dataset.bound = '1';
+      tick.addEventListener('change', async function() {
+        tick.disabled = true;
+        var cur = _mpResearchCur();
+        var ok = cur ? await _mpResearchConsentSet(cur.id, tick.checked) : false;
+        tick.disabled = false;
+        if (!ok) { tick.checked = !tick.checked; var m = document.getElementById('mpProfileResearchMsg'); if (m) m.textContent = 'Could not save that. Please try again.'; return; }
+        if (cur) _mpResearchLinks(cur);
+      });
+      offb.addEventListener('click', async function() {
+        offb.disabled = true;
+        var cur0 = _mpResearchCur();
+        var ok = cur0 ? await _mpResearchConsentSet(cur0.id, false) : false;
+        offb.disabled = false;
+        if (!ok) { var m = document.getElementById('mpProfileResearchMsg'); if (m) m.textContent = 'Could not save that. Please try again.'; return; }
+        var cur = _mpResearchCur();
+        if (cur) _mpResearchLinks(cur);
+      });
+    }
+    var consent = (window._mpResearchConsent || {})[person.id];
+    if (typeof consent === 'undefined') {
+      // Not read yet: show nothing but the heading, read it once, then draw again if the same person is still open.
+      ask.style.display = 'none'; offb.style.display = 'none';
+      if (msg) msg.textContent = 'Checking\u2026';
+      var pid = person.id;
+      _mpResearchConsentLoad(pid).then(function(v) {
+        if (v === null) { if (msg) msg.textContent = 'Could not check this person\'s search setting. Close this person and open them again.'; return; }
+        if (_mpProfilePersonId === pid) _mpResearchLinks(person);
+      });
+      return;
+    }
+    if (!consent) {
+      // Consent first: the links are not built at all until the box is ticked.
+      ask.style.display = 'flex';
+      offb.style.display = 'none';
+      tick.checked = false;
+      return;
+    }
+    ask.style.display = 'none';
+    offb.style.display = '';
+    _mpResearchUrls(person).forEach(function(l) {
+      var a = document.createElement('a');
+      a.href = l.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = l.label;
+      a.style.cssText = 'padding:6px 11px;background:var(--surface);border:1px solid var(--border);border-radius:16px;font-family:\'Lato\',sans-serif;font-size:0.78rem;color:var(--gold-dark);text-decoration:none';
+      a.addEventListener('click', function() { try { logActivity('research_link_opened', l.site, 'info', 'PEOPLE'); } catch (e) {} });
+      host.appendChild(a);
+    });
+  }
+
+  // The person dialog only has a button. The search, the consent tick and the links are in their own dialog.
+  function _mpResearchButton(person) {
+    var btn = document.getElementById('mpProfileResearchBtn');
+    if (!btn) return;
+    var show = false;
+    try { show = isPremium() && _mpResearchOk(person); } catch (e) { show = false; }
+    btn.style.display = show ? '' : 'none';
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', function() { var cur = _mpResearchCur(); if (cur) mpResearchOpen(cur); });
+  }
+  function mpResearchOpen(person) {
+    var ov = document.getElementById('mpResearchOverlay');
+    if (!ov) return;
+    if (!ov.dataset.bound) {
+      ov.dataset.bound = '1';
+      var x = document.getElementById('mpResearchCloseBtn');
+      if (x) x.addEventListener('click', mpResearchClose);
+      ov.addEventListener('click', function(ev) { if (ev.target === ov) mpResearchClose(); });
+      document.addEventListener('keydown', function(ev) { if (ev.key === 'Escape' && ov.style.display !== 'none') mpResearchClose(); });
+    }
+    var nm = document.getElementById('mpResearchName');
+    if (nm) nm.textContent = person.name || '';
+    ov.style.display = 'flex';
+    _mpResearchLinks(person);
+  }
+  function mpResearchClose() {
+    var ov = document.getElementById('mpResearchOverlay');
+    if (ov) ov.style.display = 'none';
   }
 
   function mpCloseProfile() {
@@ -36029,7 +36280,7 @@
 
     // ── Desktop nav ───────────────────────────────────────────────────────
     on('navDashboard','click', function() { showPanel('dashboard', this, 0); });
-    on('navMemories', 'click', function() { showPanel('memories', this, 1); });
+    on('navMemories', 'click', function() { _memFreshOnTab(); showPanel('memories', this, 1); });   // AUTOSAVE-BLANK-02: Add Memory means a new memory
     on('navEntries',  'click', function() { _entriesTypeFilter=null;_entriesPersonFilter=null;showPanel('entries', this, 2); });
     on('navStory',    'click', function() { showPanel('story', this, 3); });
     on('navHelp',     'click', function() { showPanel('help', this, 4); });
@@ -36037,7 +36288,7 @@
 
     // ── Mobile tab bar ────────────────────────────────────────────────────
     on('tab-0','click', function() { showPanel('dashboard', null, 0); });
-    on('tab-1','click', function() { showPanel('memories', null, 1); });
+    on('tab-1','click', function() { _memFreshOnTab(); showPanel('memories', null, 1); });
     on('tab-2','click', function() { _entriesTypeFilter=null;_entriesPersonFilter=null;showPanel('entries', null, 2); });
     on('tab-3','click', function() { showPanel('story', null, 3); });
     on('tab-4','click', function() { showPanel('help', null, 4); });
