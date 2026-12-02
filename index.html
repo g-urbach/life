@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.438">
+  <meta name="lifetold-version" content="v7.439">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -4822,7 +4822,7 @@
       <h3 style="font-family:'Playfair Display',serif;font-size:1.1rem;font-weight:700;color:var(--text)">Recently deleted</h3>
       <button id="recentlyDeletedCloseBtn" aria-label="Close" style="background:none;border:none;font-size:1.2rem;color:var(--text-light);cursor:pointer;line-height:1">✕</button>
     </div>
-    <p style="font-size:0.82rem;color:var(--text-light);margin-bottom:16px">Memories you delete are kept here for 30 days, then removed for good. Putting one back also brings back its photos, audio and responses. Share links are not brought back.</p>
+    <p style="font-size:0.82rem;color:var(--text-light);margin-bottom:16px">Memories you delete are kept here for 30 days, then removed for good. Undeleting one also brings back its photos, audio and responses. Share links are not brought back.</p>
     <div id="recentlyDeletedBody" style="display:flex;flex-direction:column;gap:10px">
       <div style="text-align:center;padding:20px;color:var(--text-light);font-size:0.88rem">Loading…</div>
     </div>
@@ -5537,7 +5537,7 @@
   // ⚠️  DEPLOY_NOTES must reference APP_VERSION constant — never a hardcoded string
   // ⚠️  LAST STEP before presenting file: grep old version, confirm zero stale refs
   // ═══════════════════════════════════════════════════════════════════════════════
-  const APP_VERSION = 'v7.438';
+  const APP_VERSION = 'v7.439';
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -14731,6 +14731,7 @@
       : document.getElementById('memSpellPanel');
     const text = panel?.dataset.reconstruction;
     if (!text) return;
+    panel.style.display = 'none';   // the review (suggestions, spelling, polished version) goes away at once; the version snapshot below can take a moment
     if (entryId) {
       await _mvBeforeChange(entryId, 'reconstruction');   // MEM-VERSIONS-01B S3
       await fetch(DB_URL + '?id=eq.' + entryId + '&user_id=eq.' + currentUser.id, {
@@ -20506,10 +20507,10 @@
     var msg = 'Delete "' + title + '"?' + (entryDate ? '\nDate: ' + entryDate : '');
     if (childCount > 0) {
       msg += '\n\nThis entry has ' + childCount + ' attached item' + (childCount === 1 ? '' : 's') +
-        ' (photos, audio or responses). They go with it, and come back with it if you put it back.';
+        ' (photos, audio or responses). They go with it, and come back with it if you undelete it.';
     }
     msg += '\n\nAny share link for it stops working, and that does not come back.';
-    msg += '\n\nPress OK to delete. You have 10 seconds to Undo, and you can put it back from Recently deleted for 30 days.';
+    msg += '\n\nPress OK to delete. You have 10 seconds to Undo, and you can undelete it for 30 days (search for it in My Memories).';
 
     if (!confirm(msg)) return;
 
@@ -20568,7 +20569,7 @@
       if (!res.ok) throw new Error('HTTP ' + res.status);
       entries = entries.filter(function(e){ return e.id !== id && e.parent_entry_id !== id; });   // attached items went with it
       _refreshActivePanel();
-      toast('Moved to Recently deleted. You can put it back for 30 days.', 5000);
+      toast('Deleted. You can undelete it for 30 days: search for it in My Memories.', 5000);
     } catch (err) {
       dbgErr('DELETE', err.message);
       logActivity('entry_delete_failed', 'id:' + id + ' ' + String(err.message).slice(0, 120), 'warn', 'ENTRIES');
@@ -20630,7 +20631,7 @@
         (r.preview && r.title ? '<div style="font-size:0.82rem;color:var(--text);margin-bottom:8px;opacity:0.85">' + escHtml(String(r.preview).substring(0, 140)) + (String(r.preview).length > 140 ? '…' : '') + '</div>' : '') +
         '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
           '<button class="btn btn-ghost" data-rd-look="' + escHtml(r.version_id) + '" style="font-size:0.82rem;padding:6px 14px;min-height:44px">Read it</button>' +
-          '<button class="btn" data-rd-restore="' + escHtml(r.version_id) + '" style="font-size:0.82rem;padding:6px 14px">Put back</button>' +
+          '<button class="btn" data-rd-restore="' + escHtml(r.version_id) + '" style="font-size:0.82rem;padding:6px 14px">Undelete</button>' +
           '<button class="btn btn-ghost" data-rd-purge="' + escHtml(r.version_id) + '" data-rd-title="' + escHtml(title) + '" style="font-size:0.82rem;padding:6px 14px">Delete for good</button>' +
         '</div></div>';
     }).join('');
@@ -20673,7 +20674,7 @@
       pv.appendChild(el('p', att.length ? 'Attached, and brought back with it: ' + att.join(', ') + '.' : 'Nothing is attached to this memory.', 'font-size:0.85rem;color:var(--text-light);margin:0 0 10px'));
       pv.appendChild(el('div', String(v.answer || '(no text)'), 'white-space:pre-wrap;word-wrap:break-word;border:1px solid var(--border);border-radius:10px;padding:14px 16px;font-size:1rem;line-height:1.75;margin-bottom:14px;max-height:50vh;overflow-y:auto'));
       var bar = el('div', null, 'display:flex;gap:10px;flex-wrap:wrap');
-      var put = el('button', 'Put back', null); put.type = 'button'; put.className = 'ev-btn ev-btn-main'; put.addEventListener('click', function() { put.disabled = true; _rdRestore(versionId, put).then(_rdBack); });
+      var put = el('button', 'Undelete', null); put.type = 'button'; put.className = 'ev-btn ev-btn-main'; put.addEventListener('click', function() { put.disabled = true; _rdRestore(versionId, put).then(_rdBack); });
       var gone = el('button', 'Delete for good', null); gone.type = 'button'; gone.className = 'ev-btn ev-btn-plain'; gone.addEventListener('click', function() { _rdPurge(versionId, title, gone).then(function(done) { if (done) _rdBack(); }); });
       bar.appendChild(put); bar.appendChild(gone); pv.appendChild(bar);
       list.style.display = 'none'; pv.style.display = 'block';
@@ -20696,10 +20697,10 @@
       logActivity('entry_restored_from_deleted', 'version:' + versionId, 'info', 'ENTRIES');
       await loadEntries();
       _refreshActivePanel();
-      toast('Put back ✓');
+      toast('Undeleted ✓');
     } catch (err) {
       dbgErr('RESTORE-DELETED', err.message);
-      toast(/already back/.test(err.message) ? 'That memory is already back.' : 'Could not put it back. Try again in a moment.', 5000);
+      toast(/already back/.test(err.message) ? 'That memory is already back.' : 'Could not undelete it. Try again in a moment.', 5000);
     }
     _rdLoad();
   }
@@ -20834,23 +20835,75 @@
   }
   function _evRenderList() {
     var host = _evEl('evList');
+    host.textContent = '';
+    var mk = function(tag, txt, css) { var e = document.createElement(tag); if (txt != null) e.textContent = txt; if (css) e.style.cssText = css; return e; };
     if (!_ev.rows.length) {
-      host.innerHTML = _ev.src === EV_PIECE
-        ? '<p style="color:var(--text-light)">There are no earlier versions of this piece yet. One is kept each time you save changes, and before Gethro\'s changes are saved.</p>'
-        : '<p style="color:var(--text-light)">There are no earlier versions of this memory yet. A version is kept a few minutes after you stop writing, when you tap Save and close, and before Gethro or the AI changes your words.</p>';
+      host.appendChild(mk('p', _ev.src === EV_PIECE
+        ? 'There are no earlier versions of this piece yet. One is kept each time you save changes, and before Gethro\'s changes are saved.'
+        : 'There are no earlier versions of this memory yet. A version is kept a few minutes after you stop writing, when you tap Save and close, and before Gethro or the AI changes your words.', 'color:var(--text-light)'));
       return;
     }
-    host.innerHTML = _ev.rows.map(function(v, i) {
+    _ev.rows.forEach(function(v, i) {
+      var card = mk('div', null, 'border:1px solid var(--border);border-radius:10px;padding:12px 14px');
+      var head = mk('div'); card.appendChild(head);
+      var named = v.meta && v.meta.name;
+      if (named) { head.appendChild(mk('div', '\uD83D\uDCCC ' + v.meta.name, 'font-weight:700;word-break:break-word')); head.appendChild(mk('div', v.note || 'Earlier version', 'font-size:0.85rem;color:var(--text-light)')); }
+      else head.appendChild(mk('div', v.note || 'Earlier version', 'font-weight:700;word-break:break-word'));
+      head.appendChild(mk('div', _evWhen(v.created_at) + ' \u00b7 ' + _evWho(v), 'font-size:0.88rem;color:var(--text-light);margin-bottom:6px'));
       var preview = String(v.answer || '').replace(/\s+/g, ' ').trim();
-      preview = preview.length > 110 ? preview.slice(0, 110) + '…' : preview;
-      return '<div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px">' +
-        (v.meta && v.meta.name
-          ? '<div style="font-weight:700">\uD83D\uDCCC ' + escHtml(v.meta.name) + '</div><div style="font-size:0.85rem;color:var(--text-light)">' + escHtml(v.note || 'Earlier version') + '</div>'
-          : '<div style="font-weight:700">' + escHtml(v.note || 'Earlier version') + '</div>') +
-        '<div style="font-size:0.88rem;color:var(--text-light);margin-bottom:6px">' + escHtml(_evWhen(v.created_at)) + ' · ' + escHtml(_evWho(v)) + '</div>' +
-        (preview ? '<div style="font-size:0.92rem;margin-bottom:8px;opacity:0.9">' + escHtml(preview) + '</div>' : '') +
-        '<button type="button" class="ev-btn ev-btn-plain" data-ev-look="' + i + '">Look at this one</button></div>';
-    }).join('');
+      preview = preview.length > 110 ? preview.slice(0, 110) + '\u2026' : preview;
+      if (preview) head.appendChild(mk('div', preview, 'font-size:0.92rem;margin-bottom:8px;opacity:0.9'));
+      var act = mk('div', null, 'display:flex;gap:8px;flex-wrap:wrap;margin-top:6px');
+      [['View', function() { _evLook(i); }], ['Rename', function() { _evRename(v, card, head, act); }], ['Restore', function() { _evConfirm(v, act); }]].forEach(function(bt) {
+        var b = mk('button', bt[0], 'padding:10px 14px'); b.type = 'button'; b.className = 'ev-btn ev-btn-plain'; b.addEventListener('click', bt[1]); act.appendChild(b);
+      });
+      card.appendChild(act); host.appendChild(card);
+    });
+  }
+  // Restore from the list: one plain question in the row, then the same restore as the View screen (the text now is kept first as 'Before restore', with Undo).
+  function _evConfirm(v, act) {
+    if (_ev.busy) return;
+    act.textContent = '';
+    var mk = function(tag, txt, css) { var e = document.createElement(tag); if (txt != null) e.textContent = txt; if (css) e.style.cssText = css; return e; };
+    act.appendChild(mk('div', 'Put ' + (_ev.src === EV_PIECE ? 'your piece' : 'your memory') + ' back to this version?', 'flex:1 1 100%;font-size:0.9rem;font-weight:700'));
+    var go = mk('button', 'Yes, restore', 'padding:10px 14px'); go.type = 'button'; go.className = 'ev-btn ev-btn-main';
+    var no = mk('button', 'No', 'padding:10px 14px'); no.type = 'button'; no.className = 'ev-btn ev-btn-plain';
+    var msg = mk('div', null, 'flex:1 1 100%;font-size:0.85rem;color:var(--text-light)'); msg.setAttribute('role', 'status');
+    go.addEventListener('click', function() { _ev.cur = v; go.disabled = true; no.disabled = true; _evUse(msg).then(function() { if (_evEl('entryVersionsOverlay').style.display !== 'none') { go.disabled = false; no.disabled = false; } }); });
+    no.addEventListener('click', function() { _evRenderList(); });
+    act.appendChild(go); act.appendChild(no); act.appendChild(msg);
+    try { no.focus(); } catch (e) {}
+  }
+  // Rename: the name line becomes a box with Save and Cancel. A named version is kept for good (life_version_name, 60 characters).
+  function _evRename(v, card, head, act) {
+    if (_ev.busy) return;
+    var mk = function(tag, txt, css) { var e = document.createElement(tag); if (txt != null) e.textContent = txt; if (css) e.style.cssText = css; return e; };
+    var box = mk('div', null, 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:2px');
+    var inp = mk('input', null, 'flex:1 1 160px;min-width:0;min-height:44px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);font-family:inherit;font-size:0.95rem');
+    inp.type = 'text'; inp.maxLength = 60; inp.value = (v.meta && v.meta.name) || ''; inp.setAttribute('aria-label', 'Name for this version');
+    var sv = mk('button', 'Save', 'padding:10px 14px'); sv.type = 'button'; sv.className = 'ev-btn ev-btn-main';
+    var cx = mk('button', 'Cancel', 'padding:10px 14px'); cx.type = 'button'; cx.className = 'ev-btn ev-btn-plain';
+    var msg = mk('div', null, 'flex:1 1 100%;font-size:0.85rem;color:var(--text-light)'); msg.setAttribute('role', 'status');
+    box.appendChild(inp); box.appendChild(sv); box.appendChild(cx); box.appendChild(msg);
+    head.style.display = 'none'; act.style.display = 'none'; card.insertBefore(box, act);
+    var undo = function() { box.remove(); head.style.display = ''; act.style.display = 'flex'; };
+    var save = async function() {
+      var name = (inp.value || '').trim();
+      if (!name) { msg.textContent = 'Type a name first.'; inp.focus(); return; }
+      sv.disabled = true; cx.disabled = true; inp.disabled = true; msg.textContent = 'Saving\u2026';
+      try {
+        await _rdRpc('life_version_name', { p_version_id: v.id, p_name: name });
+        v.meta = Object.assign({}, v.meta || {}, { name: name, keep: true });
+        logActivity('version_named', (_ev.src === EV_PIECE ? 'piece' : 'entry') + ' v' + v.version_num, 'info', 'MEM');
+        _evRenderList();
+      } catch (e) {
+        sv.disabled = false; cx.disabled = false; inp.disabled = false; msg.textContent = 'Could not save the name. Please try again.';
+        logActivity('version_name_failed', String(e && e.message || e).slice(0, 160), 'warn', 'MEM');
+      }
+    };
+    sv.addEventListener('click', save); cx.addEventListener('click', undo);
+    inp.addEventListener('keydown', function(e) { if (e.key === 'Enter') { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.stopPropagation(); undo(); } });
+    try { inp.focus(); inp.select(); } catch (e) {}
   }
   // The preview is the memory's own tile as it would look once this version is restored: the date and question stay, the title, text and (when the
   // version kept them) the tags come from the version. Photos and recordings are not changed by a restore, so they are not drawn here.
@@ -20928,14 +20981,55 @@
       _evEl('evUseBtn').disabled = false;
     } finally { _ev.busy = false; }
   }
-  async function _evUse() {
+  // Put a memory's words and tags into the Add Memory boxes (the same fields Edit with Gethro fills), so what is on screen is what was restored.
+  function _evFillForm(m) {
+    var set = function(id, val) { var el = document.getElementById(id); if (el) el.value = val; };
+    var list = function(x) { return String(x || '').split(',').map(function(q) { return q.trim(); }).filter(Boolean); };
+    set('memTitle', m.title || ''); set('memAnswer', m.answer || '');
+    var tags = getEntryTags(m);
+    restoreSelectOrCustom('recTagChapter', 'recTagChapterCustom', tags.chapter || '');
+    set('recTagDate', tags.date || tags.year || '');
+    set('recTagPeople', tags.people || ''); renderTagChipManager('recPeopleChips', list(tags.people), 'people', 'rec', null);
+    set('recTagLocation', tags.location || ''); renderTagChipManager('recLocationChips', list(tags.location), 'location', 'rec', null);
+    set('recTagRef', m.reference || ''); set('recTagRefUrl', m.reference_url || '');
+    try { memCheckButtons(); } catch (e) {}
+  }
+  // Restore a memory that is open in Add Memory (autosave makes this the usual case). Nobody is asked to save first:
+  // (1) what is typed is saved, (2) it is kept as a version 'Before restore', (3) the boxes get the version's words and tags, (4) that is saved, so autosave and
+  // Save and close can never put the old words back. Undo (10 s) puts the boxes and the memory back the same way.
+  async function _evUseOpen(v, id, e, msg) {
+    _ev.busy = true; _evEl('evUseBtn').disabled = true; msg.textContent = 'Putting it back…';
+    try {
+      var owned = _asOwns();
+      if (owned && !(await memAutosaveFlush(8000))) throw new Error('could not save what is on screen first');
+      var cur = _asPatchOf(_asBuild());
+      var before = Object.assign({}, cur);
+      var snap = await _mvWait(memVersionSnapshot(Object.assign({ id: id }, cur), MV_LABEL.beforeRestore, 'user', { force: true }), 6000);
+      if (snap && snap.ok === false) throw new Error('could not keep the current text first');
+      var patch = Object.assign({ answer: v.answer || '', title: v.title || null }, (v.meta && v.meta.tags) ? _evTagPatch(v.meta.tags) : {});
+      _evFillForm(Object.assign({}, e, patch));
+      if (owned) { await memAutosaveFlush(8000); }   // a failed save retries by itself and shows its own warning; the boxes already hold the restored words
+      else { await _evPatch(id, patch); Object.assign(e, patch); _invalidateSortCache(); }
+      logActivity('version_restored', 'entry=' + id + ' v' + v.version_num + ' (open in Add Memory)', 'info', 'MEM');
+      _ev.undo = { id: id, before: before, text: v.answer };
+      closeEntryVersions();
+      _refreshActivePanel();
+      _evToast('Restored. You can undo this for 10 seconds.');
+    } catch (err) {
+      dbgErr('EARLIER-VERSIONS', 'restore (open) ' + err.message);
+      logActivity('version_restore_failed', 'open: ' + String(err.message).slice(0, 160), 'warn', 'MEM');
+      msg.textContent = 'That did not work, and your memory has not been changed. Please try again.';
+      _evEl('evUseBtn').disabled = false;
+    } finally { _ev.busy = false; }
+  }
+  async function _evUse(msgEl) {
     var v = _ev.cur, id = _ev.id; if (!v || !id || _ev.busy) return;
-    var msg = _evEl('evRestoreMsg');
+    var msg = (msgEl && msgEl.nodeType === 1) ? msgEl : _evEl('evRestoreMsg');   // from the list the answer shows in the row; from View it shows under the tile
     if (_ev.src === EV_PIECE) { return _evUsePiece(v, id, msg); }
     var e = entries.find(function(x) { return x.id === id; });
     if (!e) { msg.textContent = 'This memory could not be found. Close this and try again.'; return; }
-    if (_memEditEntryId === id) { msg.textContent = 'This memory is open in Add Memory. Tap Save and close there first, then come back to use an earlier version.'; return; }
     if (!navigator.onLine) { msg.textContent = 'There is no connection right now. Please try again when you are back online.'; return; }
+    if (_memEditEntryId === id) { return _evUseOpen(v, id, e, msg); }   // open in Add Memory: keep what is there as a version, then restore through the boxes
     _ev.busy = true; _evEl('evUseBtn').disabled = true; msg.textContent = 'Putting it back…';
     var before = { answer: e.answer, title: e.title || null };
     EV_TAG_KEYS.concat([['reference_url', '']]).forEach(function(k) { before[k[0]] = (e[k[0]] === undefined ? null : e[k[0]]); });
@@ -20993,7 +21087,10 @@
     var e = entries.find(function(x) { return x.id === u.id; });
     try {
       var patch = Object.assign({}, u.before, { category: u.before.category || u.before.chapter || 'Unspecified' });
-      await _evPatch(u.id, patch);
+      if (_memEditEntryId === u.id) {   // still open in Add Memory: put the boxes back, then save the same way
+        _evFillForm(Object.assign({}, e || {}, patch));
+        if (_asOwns()) await memAutosaveFlush(8000); else await _evPatch(u.id, patch);
+      } else await _evPatch(u.id, patch);
       if (e) Object.assign(e, patch);
       _invalidateSortCache();
       logActivity('version_restore_undone', 'entry=' + u.id, 'info', 'MEM');
@@ -37701,8 +37798,10 @@
         case 'retry-tree-feedback': _mpRenderFeedbackTab(); break;
         // ── AI Review panel actions (PRV-09 extension) ──
         // data flows only through data-* attributes — no user content in executable position
-        case 'accept-spell-fix':     acceptSpellFix(id || null);                           break;
-        case 'accept-reconstruction': acceptReconstruction(id || null);                    break;
+        // A button inside the Add Memory review box (memSpellPanel) acts on the box, never on a list card: an older memory opened with Edit has an id, but its
+        // review is not in an improve-<id> panel, so with the id the buttons found no panel and silently did nothing.
+        case 'accept-spell-fix':     acceptSpellFix(btn.closest('#memSpellPanel') ? null : (id || null));                           break;
+        case 'accept-reconstruction': acceptReconstruction(btn.closest('#memSpellPanel') ? null : (id || null));                    break;
         case 'dismiss-reconstruction': {
           var _reconBlock = document.getElementById('recon-block-' + (id || 'new'));
           if (_reconBlock) _reconBlock.remove();
@@ -37710,7 +37809,7 @@
         }
         case 'accept-ai-tag': {
           var rawTags = btn.dataset.tags || '{}';
-          try { applyAIReviewTags(JSON.parse(rawTags.replace(/&quot;/g, '"')), id || null, btn); } catch(e) {
+          try { applyAIReviewTags(JSON.parse(rawTags.replace(/&quot;/g, '"')), btn.closest('#memSpellPanel') ? null : (id || null), btn); } catch(e) {
             /* malformed tag JSON — ignore */
             notifyDev('warn', 'AI_REVIEW', 'Could not parse AI-suggested tags JSON: ' + e.message);
             logActivity('ai_tag_json_malformed', e.message, 'warn', 'AI_REVIEW');
