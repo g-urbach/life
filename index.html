@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.435">
+  <meta name="lifetold-version" content="v7.436">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -4552,9 +4552,6 @@
       <!-- UX-M10: Select mode toggle -->
       <button id="entriesSelectBtn" title="Select memories to merge"
         style="padding:8px 12px;background:none;border:1px solid var(--border);border-radius:8px;font-family:'Lato',sans-serif;font-size:0.82rem;color:var(--text-light);cursor:pointer;white-space:nowrap;flex-shrink:0">☑️ Select</button>
-      <!-- MEM-VERSIONS-01B S4: deleted memories are kept 30 days -->
-      <button id="recentlyDeletedBtn" title="Memories you deleted are kept for 30 days"
-        style="padding:8px 12px;background:none;border:1px solid var(--border);border-radius:8px;font-family:'Lato',sans-serif;font-size:0.82rem;color:var(--text-light);cursor:pointer;white-space:nowrap;flex-shrink:0">🗑️ Recently deleted</button>
       <span id="reviewEntryCount" style="font-size:0.82rem;color:var(--text-light)"></span>
     </div>
     <!-- UX-M10: Sticky merge bar — shown when in merge select mode -->
@@ -4570,6 +4567,7 @@
       <button id="entriesStoryGenBtn" disabled style="padding:6px 16px;background:var(--rose);color:#fff;border:none;border-radius:8px;font-family:'Lato',sans-serif;font-size:0.82rem;font-weight:700;cursor:pointer;opacity:0.5">✦ Write my story</button>
     </div>
     <div id="reviewEntryList"></div>
+    <div id="reviewDeletedBox" style="display:none"></div><!-- deleted memories that match the search (kept 30 days) -->
   </div>
 
   <!-- REVIEW panel (hidden from nav — kept for function compatibility) -->
@@ -5539,7 +5537,7 @@
   // ⚠️  DEPLOY_NOTES must reference APP_VERSION constant — never a hardcoded string
   // ⚠️  LAST STEP before presenting file: grep old version, confirm zero stale refs
   // ═══════════════════════════════════════════════════════════════════════════════
-  const APP_VERSION = 'v7.435';
+  const APP_VERSION = 'v7.436';
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -20725,6 +20723,54 @@
     else if (t.getAttribute('data-rd-purge')) _rdPurge(t.getAttribute('data-rd-purge'), t.getAttribute('data-rd-title') || 'this memory', t);
   }
 
+  // ── Deleted memories show up in search (developer 2026-12-02: no Recently deleted button at the top of the list) ──────────────────────
+  // While the search box has 2 or more characters, memories deleted in the last 30 days that match appear under the results with Read it, Put back and
+  // Delete for good. The match looks through the whole deleted text (life_deleted_search, MV01D_tree_version_rename.sql). If that function is not there
+  // yet, nothing extra shows and one warn row is logged. The full Recently deleted screen is still used to read one.
+  var _rdSearchSeq = 0, _rdSearchTimer = null, _rdSearchTerm = '';
+  function _rdSearchRefresh(term) {
+    var box = document.getElementById('reviewDeletedBox'); if (!box) return;
+    term = String(term || '').trim(); _rdSearchTerm = term;
+    if (_rdSearchTimer) { clearTimeout(_rdSearchTimer); _rdSearchTimer = null; }
+    var seq = ++_rdSearchSeq;
+    if (term.length < 2 || !currentUser) { box.style.display = 'none'; box.textContent = ''; return; }
+    _rdSearchTimer = setTimeout(async function() {
+      _rdSearchTimer = null;
+      try {
+        var rows = await _rdRpc('life_deleted_search', { p_q: term });
+        if (seq !== _rdSearchSeq) return;   // the person kept typing
+        _rdSearchShow(box, Array.isArray(rows) ? rows : [], term);
+      } catch (err) {
+        if (seq !== _rdSearchSeq) return;
+        box.style.display = 'none'; box.textContent = '';
+        logActivity('deleted_search_failed', String(err && err.message || err).slice(0, 160), 'warn', 'ENTRIES');
+      }
+    }, 350);
+  }
+  function _rdSearchShow(box, rows, term) {
+    box.textContent = '';
+    if (!rows.length) { box.style.display = 'none'; return; }
+    var el = function(tag, txt, css) { var e = document.createElement(tag); if (txt != null) e.textContent = txt; if (css) e.style.cssText = css; return e; };
+    var fmt = function(d) { return d ? new Date(d).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; };
+    box.style.display = 'block'; box.style.cssText += ';margin-top:18px;padding-top:14px;border-top:1px solid var(--border)';
+    box.appendChild(el('div', rows.length === 1 ? '1 deleted memory matches' : rows.length + ' deleted memories match', 'font-weight:700;font-size:0.95rem;color:var(--text)'));
+    box.appendChild(el('div', 'Deleted memories are kept for 30 days, then removed for good.', 'font-size:0.8rem;color:var(--text-light);margin:2px 0 10px'));
+    rows.forEach(function(r) {
+      var title = r.title || (r.preview ? String(r.preview).substring(0, 60) + (String(r.preview).length > 60 ? '\u2026' : '') : 'Untitled memory');
+      var daysLeft = Math.max(0, Math.ceil((new Date(r.expires_at).getTime() - Date.now()) / 86400000));
+      var card = el('div', null, 'border:1px dashed var(--border);border-radius:10px;padding:12px 14px;margin-bottom:10px;background:var(--surface2)');
+      card.appendChild(el('div', title, 'font-weight:700;font-size:0.92rem;color:var(--text);margin-bottom:2px'));
+      card.appendChild(el('div', [r.memory_date ? 'From ' + fmt(r.memory_date) : '', 'Deleted ' + fmt(r.deleted_at), daysLeft + (daysLeft === 1 ? ' day' : ' days') + ' left'].filter(Boolean).join(' \u00b7 '), 'font-size:0.76rem;color:var(--text-light);margin-bottom:6px'));
+      if (r.preview && r.title) card.appendChild(el('div', String(r.preview).substring(0, 140) + (String(r.preview).length > 140 ? '\u2026' : ''), 'font-size:0.82rem;color:var(--text);margin-bottom:8px;opacity:0.85'));
+      var bar = el('div', null, 'display:flex;gap:8px;flex-wrap:wrap');
+      var mk = function(txt, cls, fn) { var b = el('button', txt, 'font-size:0.82rem;padding:6px 14px;min-height:44px'); b.type = 'button'; b.className = cls; b.addEventListener('click', fn); bar.appendChild(b); return b; };
+      mk('Read it', 'btn btn-ghost', function() { openRecentlyDeleted(); _rdLook(r.version_id, null); });
+      var put = mk('Put back', 'btn', function() { put.disabled = true; _rdRestore(r.version_id, put).then(function() { _rdSearchRefresh(_rdSearchTerm); }); });
+      var gone = mk('Delete for good', 'btn btn-ghost', function() { _rdPurge(r.version_id, title, gone).then(function() { _rdSearchRefresh(_rdSearchTerm); }); });
+      card.appendChild(bar); box.appendChild(card);
+    });
+  }
+
   // ── MEM-VERSIONS-01B step 5 (2026-12-01): the Earlier versions screen for a memory ───────────────────────────────────────
   // One list (newest first: time, what caused it, who), a read only preview with a 'Show what changed' switch, and 'Use this version' with an Undo toast.
   // Restore order: (1) the text now is kept as a version 'Before restore' (forced, so the Undo target always exists); (2) the memory gets the version's text, title and tags
@@ -23080,6 +23126,7 @@
     const search = (document.getElementById('reviewSearch')?.value || '').toLowerCase().trim();
     const clearBtn = document.getElementById('reviewSearchClear');
     if (clearBtn) clearBtn.style.display = search ? 'block' : 'none';
+    _rdSearchRefresh(search);   // deleted memories that match show under the results, only while searching
 
     // Deduplicate by id — guards against double-push in entries array (e.g. stale optimistic push)
     const seenIds = new Set();
@@ -31805,106 +31852,75 @@
       if (nowEl && j && typeof j.people === 'number') nowEl.textContent = _fvN(j.people, 'person', 'people');
     } catch (e) { logActivity('tree_history_error', 'current count: ' + (e && e.message), 'warn', 'PEOPLE'); }
   }
-  // ── MEM-VERSIONS-01C part 3 (a): Look at this one shows the OLD tree itself: a small read-only picture and the people in it ──────────────
-  // Read only. The payload of one version (people, families, children as they were) is read when the person looks at it; nothing is changed.
-  // The layout is one row per generation: partners side by side, their children in the row below, a line from the couple to each child.
-  function _fvTreeLayout(pl) {
-    var BW = 108, BH = 40, GX = 12, GY = 46, MAXP = 300;
-    var people = (pl && pl.people) || [], P = {};
-    people.forEach(function(x) { if (x && x.id) P[x.id] = x; });
-    var ids = Object.keys(P);
-    if (!ids.length) return { empty: true };
-    if (ids.length > MAXP) return { tooBig: true, count: ids.length };
-    var fams = ((pl && pl.families) || []).filter(function(f) { return f && ((f.partner1_id && P[f.partner1_id]) || (f.partner2_id && P[f.partner2_id])); });
-    var kidsOf = {}, isChild = {};
-    ((pl && pl.children) || []).forEach(function(c) { if (c && P[c.child_id]) { (kidsOf[c.family_id] = kidsOf[c.family_id] || []).push(c.child_id); isChild[c.child_id] = true; } });
-    var lvl = {}; ids.forEach(function(id) { lvl[id] = 0; });
-    for (var pass = 0; pass < 60; pass++) {
-      var ch = false;
-      fams.forEach(function(f) {
-        var a = P[f.partner1_id] ? f.partner1_id : null, b = P[f.partner2_id] ? f.partner2_id : null;
-        var L = Math.max(a ? lvl[a] : 0, b ? lvl[b] : 0);
-        if (a && lvl[a] !== L) { lvl[a] = L; ch = true; } if (b && lvl[b] !== L) { lvl[b] = L; ch = true; }
-        (kidsOf[f.id] || []).forEach(function(k) { if (lvl[k] < L + 1 && L + 1 <= 12) { lvl[k] = L + 1; ch = true; } });
-      });
-      if (!ch) break;
-    }
-    var famOf = {};   // person id -> families they are a partner in
-    fams.forEach(function(f) { [f.partner1_id, f.partner2_id].forEach(function(id) { if (id && P[id]) (famOf[id] = famOf[id] || []).push(f); }); });
-    var rows = {}, placed = {}, famDone = {};
-    var byName = function(a, b) { return String(P[a].name || '').localeCompare(String(P[b].name || '')); };
-    function put(id) { if (placed[id]) return false; placed[id] = true; (rows[lvl[id]] = rows[lvl[id]] || []).push(id); return true; }
-    function visit(id) {
-      put(id);
-      (famOf[id] || []).forEach(function(f) {
-        if (famDone[f.id]) return; famDone[f.id] = true;
-        [f.partner1_id, f.partner2_id].forEach(function(q) { if (q && P[q]) put(q); });
-        (kidsOf[f.id] || []).forEach(visit);
-        [f.partner1_id, f.partner2_id].forEach(function(q) { if (q && P[q] && q !== id) { (famOf[q] || []).forEach(function(g) { if (!famDone[g.id]) { famDone[g.id] = true; (kidsOf[g.id] || []).forEach(visit); } }); } });
-      });
-    }
-    ids.filter(function(id) { return !isChild[id]; }).sort(byName).forEach(visit);
-    ids.filter(function(id) { return !placed[id]; }).sort(byName).forEach(visit);
-    var levels = Object.keys(rows).map(Number).sort(function(a, b) { return a - b; });
-    var maxN = 0; levels.forEach(function(l) { maxN = Math.max(maxN, rows[l].length); });
-    var totalW = maxN * (BW + GX) + GX, pos = {};
-    levels.forEach(function(l, ri) {
-      var n = rows[l].length, off = (totalW - (n * (BW + GX) + GX)) / 2 + GX;
-      rows[l].forEach(function(id, i) { pos[id] = { x: off + i * (BW + GX), y: GY / 2 + ri * (BH + GY) }; });
-    });
-    return { people: P, fams: fams, kidsOf: kidsOf, pos: pos, BW: BW, BH: BH, w: totalW, h: levels.length * (BH + GY) + GY / 2, count: ids.length };
-  }
-  function _fvSvg(tag, attrs, txt) {
-    var e = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    Object.keys(attrs || {}).forEach(function(k) { e.setAttribute(k, attrs[k]); });
-    if (txt != null) e.textContent = txt; return e;
-  }
-  function _fvTreeDraw(L) {
-    var svg = _fvSvg('svg', { width: Math.round(L.w), height: Math.round(L.h), viewBox: '0 0 ' + Math.round(L.w) + ' ' + Math.round(L.h), role: 'img',
-      'aria-label': 'The family tree as it was in this version: ' + L.count + (L.count === 1 ? ' person' : ' people') + '. The names are listed below the picture.' });
-    var line = { fill: 'none', stroke: 'var(--text-light)', 'stroke-width': '1.2', opacity: '0.75' };
-    L.fams.forEach(function(f) {
-      var a = L.pos[f.partner1_id], b = L.pos[f.partner2_id], BW = L.BW, BH = L.BH, ax, ay;
-      if (a && b) {
-        var l = a.x < b.x ? a : b, r = a.x < b.x ? b : a;
-        svg.appendChild(_fvSvg('line', Object.assign({ x1: l.x + BW, y1: l.y + BH / 2, x2: r.x, y2: r.y + BH / 2 }, line)));
-        ax = (l.x + BW + r.x) / 2; ay = l.y + BH / 2;
-      } else if (a || b) { var o = a || b; ax = o.x + BW / 2; ay = o.y + BH; } else return;
-      (L.kidsOf[f.id] || []).forEach(function(k) {
-        var c = L.pos[k]; if (!c) return; var cx = c.x + BW / 2, my = (ay + c.y) / 2 + 4;
-        svg.appendChild(_fvSvg('path', Object.assign({ d: 'M' + ax + ' ' + ay + ' V' + my + ' H' + cx + ' V' + c.y }, line)));
-      });
-    });
-    Object.keys(L.pos).forEach(function(id) {
-      var q = L.people[id], o = L.pos[id], nm = String(q.name || 'Unnamed'), short = nm.length > 16 ? nm.slice(0, 15) + '\u2026' : nm;
-      var g = _fvSvg('g', {});
-      g.appendChild(_fvSvg('title', {}, nm + (q.birth_year ? ' (born ' + q.birth_year + ')' : '')));
-      g.appendChild(_fvSvg('rect', { x: o.x, y: o.y, width: L.BW, height: L.BH, rx: 7, fill: 'var(--surface)', stroke: q.is_owner ? 'var(--gold)' : 'var(--border)', 'stroke-width': q.is_owner ? '2' : '1' }));
-      var t1 = _fvSvg('text', { x: o.x + L.BW / 2, y: o.y + (q.birth_year ? 16 : 24), 'text-anchor': 'middle', 'font-size': '11.5', fill: 'var(--text)' }, short);
-      g.appendChild(t1);
-      if (q.birth_year) g.appendChild(_fvSvg('text', { x: o.x + L.BW / 2, y: o.y + 31, 'text-anchor': 'middle', 'font-size': '10', fill: 'var(--text-light)' }, 'b. ' + q.birth_year));
-      svg.appendChild(g);
-    });
-    return svg;
-  }
+  // ── The old tree as it was, drawn exactly like the My People tree ───────────────────────────────────────────────
+  // Read only. The payload of one version (people, families, children) is sent to the SAME server layout the real tree uses (tree_layout, via
+  // _mpFetchGeometry) and drawn with the same cards and lines (_mpDrawLinks). There is no layout code of its own here (TREE-IP-01: do not add any).
+  // People go in the same order as My People loads them (created_at), because the order decides placement.
   async function _fvPreviewTree(row, host) {
     host.textContent = '';
     host.appendChild(_fvEl('p', 'Loading\u2026', 'font-size:0.85rem;color:var(--text-light);margin:6px 0'));
     try {
       var res = await _mpTimedFetch(SUPABASE_URL + '/rest/v1/life_tree_versions?select=payload&id=eq.' + encodeURIComponent(row.id) + '&user_id=eq.' + currentUser.id, { headers: getAuthHeaders() });
       if (!res.ok) throw new Error('status ' + res.status);
-      var j = await res.json(), pl = j && j[0] && j[0].payload;
+      var j0 = await res.json(), pl = j0 && j0[0] && j0[0].payload;
+      if (!pl) { host.textContent = ''; host.appendChild(_fvEl('p', 'The tree itself is not available for this version.', 'font-size:0.85rem;color:var(--text-light);margin:6px 0')); return; }
+      var people = (pl.people || []).filter(function(q) { return q && q.id; }).sort(function(x, y) { return String(x.created_at || '').localeCompare(String(y.created_at || '')) || String(x.id).localeCompare(String(y.id)); });
+      if (!people.length) { host.textContent = ''; host.appendChild(_fvEl('p', 'There was nobody in the tree in this version.', 'font-size:0.85rem;color:var(--text-light);margin:4px 0')); return; }
+      var graph = {
+        people: people.map(function(q) { return q.id; }),
+        families: (pl.families || []).map(function(f) { return { id: f.id, partner1_id: f.partner1_id || null, partner2_id: f.partner2_id || null, union_status: f.union_status || null }; }),
+        children: (pl.children || []).map(function(c) { return { family_id: c.family_id, child_id: c.child_id, kind: c.kind || null }; })
+      };
+      var j = await _mpFetchGeometry(graph);
       host.textContent = '';
-      if (!pl) { host.appendChild(_fvEl('p', 'The tree itself is not available for this version.', 'font-size:0.85rem;color:var(--text-light);margin:6px 0')); return; }
-      var L = _fvTreeLayout(pl);
-      if (L.empty) { host.appendChild(_fvEl('p', 'There was nobody in the tree in this version.', 'font-size:0.85rem;color:var(--text-light);margin:4px 0')); return; }
-      if (L.tooBig) { host.appendChild(_fvEl('p', 'This tree had ' + L.count + ' people, too many to draw small here. You can still restore it.', 'font-size:0.85rem;color:var(--text-light);margin:4px 0')); return; }
-      var box = _fvEl('div', null, 'border:1px solid var(--border);border-radius:10px;background:var(--bg);overflow:auto;max-height:min(60vh,460px);padding:4px');
-      box.tabIndex = 0; box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'The family tree as it was. Scroll to see all of it.');
-      box.appendChild(_fvTreeDraw(L)); host.appendChild(box);
+      if (j.empty) { host.appendChild(_fvEl('p', 'There was nobody in the tree in this version.', 'font-size:0.85rem;color:var(--text-light);margin:4px 0')); return; }
+      var holder = _fvEl('div', 'position:relative');
+      var box = _fvEl('div', 'border:1px solid var(--border);border-radius:10px;background:var(--bg);overflow:auto;display:flex;height:min(60vh,460px);min-height:240px');
+      box.tabIndex = 0; box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'The family tree as it was in this version, ' + _fvN(people.length, 'person', 'people') + '. Scroll to see all of it.');
+      var wrap = _fvEl('div', 'position:relative;flex:none;margin:auto');
+      var svg = _mpSvg('svg', { class: 'mpt', viewBox: '0 0 ' + j.dims.w + ' ' + j.dims.h, width: j.dims.w, height: j.dims.h }, wrap);
+      svg.style.display = 'block'; svg.style.fontFamily = "'Lato', sans-serif";
+      var root = _mpSvg('g', { transform: 'translate(' + j.dims.tx + ',' + j.dims.ty + ')' }, svg);
+      _mpDrawLinks(_mpSvg('g', {}, root), j.fams);
+      var gNodes = _mpSvg('g', {}, root), k = 1;
+      function nodes() {
+        gNodes.textContent = '';
+        var big = k < MP_BIG_TEXT_BELOW;
+        people.forEach(function(q) {
+          var pos = j.pos[String(q.id)]; if (!pos) return;
+          var shown = String(q.name || '').trim() || 'Unnamed';
+          var n = _mpSvg('g', { class: 'mpt-nd' + (q.is_owner ? ' mpt-me' : '') + (q.is_deceased ? ' mpt-late' : '') + (big ? ' mpt-big' : ''), transform: 'translate(' + (pos[0] - j.W / 2) + ',' + (pos[1] - j.H / 2) + ')', role: 'img', 'aria-label': shown }, gNodes);
+          _mpSvg('rect', { class: 'mpt-card', width: j.W, height: j.H, rx: 6 }, n);
+          _mpSvg('rect', { class: 'mpt-sex mpt-sex-' + (q.sex || 'n'), width: 4, height: j.H, rx: 2 }, n);
+          var t = _mpSvg('text', { class: 'mpt-nm', x: 12, y: big ? 17 : 15 }, n);
+          _mpWrap((q.is_deceased ? '\u2020 ' : '') + shown, big ? 14 : 21, 2).forEach(function(l, i) { var sp = _mpSvg('tspan', { x: 12, dy: i ? (big ? 15 : 12) : 0 }, t); sp.textContent = l; });
+          var born = String(q.birth_text || q.birth_year || '').trim();
+          if (born) { var tb = _mpSvg('text', { class: 'mpt-bd', x: 12, y: j.H - 8 }, n); tb.textContent = 'b. ' + (born.length > (big ? 14 : 26) ? born.slice(0, big ? 13 : 25) + '\u2026' : born); }
+          _mpSvg('title', {}, n).textContent = shown;
+        });
+      }
+      function setK(v) {
+        k = Math.max(MP_ZOOM_MIN, Math.min(MP_ZOOM_MAX, v));
+        svg.setAttribute('width', Math.ceil(j.dims.w * k)); svg.setAttribute('height', Math.ceil(j.dims.h * k));
+        nodes();
+      }
+      function zoomBy(f) {
+        var cx = (box.scrollLeft + box.clientWidth / 2) / k, cy = (box.scrollTop + box.clientHeight / 2) / k;
+        setK(k * f); box.scrollLeft = cx * k - box.clientWidth / 2; box.scrollTop = cy * k - box.clientHeight / 2;
+      }
+      function fit() { return 0.94 * Math.min((box.clientWidth || 320) / j.dims.w, (box.clientHeight || 300) / j.dims.h); }
+      function fitAll() { setK(Math.min(fit(), 1)); box.scrollLeft = 0; box.scrollTop = 0; }
+      box.appendChild(wrap); holder.appendChild(box);
+      var ctl = _fvEl('div', 'display:flex;flex-direction:column;align-items:center;gap:4px;position:absolute;left:10px;bottom:10px;z-index:6;padding:4px;background:var(--bg);border:1px solid var(--border);border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,0.18)');
+      [['+', 'Zoom in', function() { zoomBy(MP_ZOOM_STEP); }], ['\u2212', 'Zoom out', function() { zoomBy(1 / MP_ZOOM_STEP); }], ['\u2295', 'Fit tree to screen', fitAll]].forEach(function(bt) {
+        var el = _fvEl('button', bt[0], 'width:36px;height:36px;border:1px solid var(--border);border-radius:8px;background:var(--bg);font-size:1.05rem;cursor:pointer;color:var(--text)');
+        el.type = 'button'; el.title = bt[1]; el.setAttribute('aria-label', bt[1]); el.addEventListener('click', bt[2]); ctl.appendChild(el);
+      });
+      holder.appendChild(ctl); host.appendChild(holder);
+      setK(Math.min(fit(), 1)); box.scrollLeft = Math.max(0, (Math.ceil(j.dims.w * k) - box.clientWidth) / 2);
     } catch (e) {
       host.textContent = '';
-      host.appendChild(_fvEl('p', 'Could not load the tree as it was. Please go back and try again.', 'font-size:0.85rem;color:var(--text-light);margin:6px 0'));
+      host.appendChild(_fvEl('p', 'Could not draw the tree as it was. Please go back and try again. You can still restore it.', 'font-size:0.85rem;color:var(--text-light);margin:6px 0'));
       logActivity('tree_preview_error', String(e && e.message || e).slice(0, 160), 'warn', 'PEOPLE');
     }
   }
@@ -37304,7 +37320,6 @@
     on('reviewFilterCat',    'change', renderReviewEntries);
     on('reviewSearch',       'input',  renderReviewEntries);
     on('reviewSearchClear',  'click',  clearReviewSearch);
-    on('recentlyDeletedBtn', 'click',  openRecentlyDeleted);
     on('recentlyDeletedCloseBtn', 'click', closeRecentlyDeleted);
     on('recentlyDeletedBody', 'click', _rdBodyClick);
     // MEM-VERSIONS-01B S5: Earlier versions
