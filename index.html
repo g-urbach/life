@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.439">
+  <meta name="lifetold-version" content="v7.440">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -5537,7 +5537,7 @@
   // ⚠️  DEPLOY_NOTES must reference APP_VERSION constant — never a hardcoded string
   // ⚠️  LAST STEP before presenting file: grep old version, confirm zero stale refs
   // ═══════════════════════════════════════════════════════════════════════════════
-  const APP_VERSION = 'v7.439';
+  const APP_VERSION = 'v7.440';
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -10707,7 +10707,10 @@
     });
   }
 
-  async function uploadPhotoFile(file) {
+  // ASKPHOTO 2026-12-03: a new photo is no longer described automatically (developer decision: Caption this is a button now, so the AI is only used when asked).
+  // Set AUTO_CAPTION_PHOTOS to true to bring the old behaviour back. presetDesc is the original-language text kept by Translate this, for a photo not yet saved.
+  var AUTO_CAPTION_PHOTOS = false;
+  async function uploadPhotoFile(file, presetDesc) {
     if (!file || !currentUser) return null;
     // Compress before upload — always store as JPEG (except GIFs)
     var toUpload = await compressPhoto(file);
@@ -10720,7 +10723,7 @@
       body: toUpload
     });
     if (!uploadRes.ok) { dbgErr('PHOTO', 'Upload failed:', uploadRes.status); return null; }
-    const desc = await describePhoto(file); // describe from original for best AI quality
+    const desc = presetDesc || (AUTO_CAPTION_PHOTOS ? await describePhoto(file) : null); // describe from original for best AI quality (only if switched on)
     return { path, desc };
   }
 
@@ -14213,7 +14216,7 @@
     try {
       var b = _asBuild(), t = b.fullTags, cap = item.caption || b.title || (kind === 'photo' ? 'Photo' : 'Audio'), cid = null;
       if (kind === 'photo') {
-        var up = await uploadPhotoFile(item.file);
+        var up = await uploadPhotoFile(item.file, item.aiDesc);
         if (up) cid = await addEntry(t.chapter || 'Unspecified', cap, recCurQuestion || null, up.path, up.desc, t, parentId);
       } else {
         var au = await uploadAudioFile(item.file);
@@ -14392,7 +14395,7 @@
           for (let i = 0; i < recPhotos.length; i++) {
             if (recPhotos[i].entryId || recPhotos[i].sending) continue;   // MEM-VERSIONS-01A A2: already sent as it was added
             toast('Uploading photo ' + (i+1) + ' of ' + recPhotos.length + '...');
-            const up = await uploadPhotoFile(recPhotos[i].file);
+            const up = await uploadPhotoFile(recPhotos[i].file, recPhotos[i].aiDesc);
             if (up) await addEntry(fullTags.chapter || 'Unspecified', recPhotos[i].caption || title || 'Photo', null, up.path, up.desc, fullTags, editId);
           }
         }
@@ -14419,7 +14422,7 @@
       for (let i = 0; i < recPhotos.length; i++) {
         if (recPhotos[i].entryId || recPhotos[i].sending) continue;   // MEM-VERSIONS-01A A2: already sent as it was added
         toast('Uploading photo ' + (i+1) + ' of ' + recPhotos.length + '...');
-        const up = await uploadPhotoFile(recPhotos[i].file);
+        const up = await uploadPhotoFile(recPhotos[i].file, recPhotos[i].aiDesc);
         if (up) await addEntry(fullTags.chapter || 'Unspecified', recPhotos[i].caption || title || 'Photo', recCurQuestion || null, up.path, up.desc, fullTags, eid);
       }
     }
@@ -15055,6 +15058,7 @@
         '<input type="text" placeholder="Caption\u2026" value="' + (p.caption||'').replace(/"/g, '&quot;') + '" ' +
           'data-media-type="photo" data-media-index="' + i + '" ' +
           'style="font-size:0.68rem;padding:2px 4px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text);width:64px">' +
+        '<button type="button" data-ask-photo="rec" data-media-index="' + i + '" style="background:none;border:none;padding:0;font-size:0.64rem;color:var(--gold-dark);cursor:pointer;white-space:nowrap;font-family:Lato,sans-serif">\u2728 Ask Gethro</button>' +
       '</div>';
     });
 
@@ -15291,6 +15295,307 @@
       reader.readAsDataURL(file);
     });
   }
+
+  // ── ASKPHOTO (2026-12-03): "Ask Gethro about this photo" ─────────────────────────────────────────────────────
+  // One small control on each photo (Add Memory strip, and the photos on a memory card in My Memories). It opens one small box: a chip (Translate this,
+  // What is this?, Caption this), an optional line of your own words, the ownership tickbox, and Ask. The answer is shown first; "Add to my memory" puts it
+  // at the END of the memory text (never replacing words), after the usual version is kept ('Before AI rewrite'). Translate also keeps the original-language
+  // text with the first photo (photo_ai_description). Translate and What is this? go to AI_PROXY action photo_ask; Caption this uses describe_photo as before.
+  // Photo quality: Add Memory sends the original file; a stored photo sends its stored copy (1500 px today). If that proves poor, see backlog ASKPHOTO-06.
+  var _apTicked = false;      // the ownership tick is remembered for this visit only
+  var _apState = null;        // { mode, memoryId, photos:[{label, item, entry, preview}], picked:{}, chip, text, busy, result, error }
+  var _AP_CHIPS = [
+    { id: 'translate', label: 'Translate this', hint: 'Optional: e.g. this letter is in Polish' },
+    { id: 'identify',  label: 'What is this?',  hint: 'Optional: e.g. this hung in my mum’s house for years' },
+    { id: 'caption',   label: 'Caption this',   hint: '' }
+  ];
+  function _apEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function _apCap() { return isPremium() ? 6 : 3; }
+  function _apBtnCss(primary, off) {
+    return 'padding:8px 14px;border-radius:8px;font-size:0.85rem;font-family:Lato,sans-serif;cursor:' + (off ? 'default' : 'pointer') + ';' +
+      (primary ? 'border:none;background:var(--gold);color:#fff;font-weight:700;' : 'border:1px solid var(--border);background:var(--surface);color:var(--text);') + (off ? 'opacity:0.45;' : '');
+  }
+  function _apClose() {
+    var o = document.getElementById('apOverlay'); if (o) o.remove();
+    document.removeEventListener('keydown', _apKey, true);
+    _apState = null;
+  }
+  function _apKey(e) { if (e.key === 'Escape' && !(_apState && _apState.busy)) _apClose(); }
+  function _apPhotosFor(mode, memoryId, tappedIdx) {
+    var list = [];
+    if (mode === 'rec') {
+      recPhotos.forEach(function (item, i) { list.push({ label: 'Photo ' + (i + 1), item: item, preview: item.preview }); });
+    } else {
+      var m = entries.find(function (x) { return x.id === memoryId; });
+      if (!m) return list;
+      var photos = [];
+      if (m.photo_url) photos.push(m);
+      entries.filter(function (c) { return c.parent_entry_id === memoryId && c.photo_url; })
+        .sort(function (a, b) { return new Date(a.timestamp) - new Date(b.timestamp); })   // the order they were attached = page order
+        .forEach(function (c) { photos.push(c); });
+      photos.forEach(function (p, i) { list.push({ label: 'Photo ' + (i + 1), entry: p, preview: photoUrlCache[p.photo_url] || '' }); });
+    }
+    return list;
+  }
+  function _apOpen(mode, memoryId, tappedKey) {
+    if (!currentUser) { toast('Please sign in first'); return; }
+    var photos = _apPhotosFor(mode, memoryId);
+    if (!photos.length) { toast('No photo found to ask about'); return; }
+    var tapped = 0;
+    photos.forEach(function (p, i) {
+      if (mode === 'rec' && String(i) === String(tappedKey)) tapped = i;
+      if (mode === 'card' && p.entry && p.entry.id === tappedKey) tapped = i;
+    });
+    var picked = {}; picked[tapped] = true;
+    _apState = { mode: mode, memoryId: memoryId, photos: photos, picked: picked, tapped: tapped, chip: '', text: '', busy: false, result: null, error: '' };
+    _apRender();
+    document.addEventListener('keydown', _apKey, true);
+    // Stored photos may not have a cached link yet: fetch them for the small previews
+    photos.forEach(function (p, i) {
+      if (p.entry && !p.preview) getSignedUrl(p.entry.photo_url).then(function (u) { if (u && _apState) { p.preview = u; photoUrlCache[p.entry.photo_url] = u; _apRender(); } });
+    });
+  }
+  function _apRender() {
+    var s = _apState; if (!s) return;
+    var o = document.getElementById('apOverlay');
+    if (!o) {
+      o = document.createElement('div'); o.id = 'apOverlay';
+      o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-label', 'Ask Gethro about this photo');
+      o.style.cssText = 'position:fixed;inset:0;z-index:12000;background:rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;padding:16px';
+      document.body.appendChild(o);
+    }
+    var cap = _apCap();
+    var pickedCount = Object.keys(s.picked).filter(function (k) { return s.picked[k]; }).length;
+    var multi = s.photos.length > 1 && s.chip !== 'caption';
+    var h = '<div style="background:var(--surface);color:var(--text);border-radius:14px;max-width:420px;width:100%;max-height:90vh;overflow:auto;padding:16px;box-shadow:0 8px 30px rgba(0,0,0,0.3);font-family:Lato,sans-serif">';
+    h += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong style="font-size:1rem">✨ Ask Gethro about this photo</strong>' +
+      '<button type="button" data-ap="close" aria-label="Close" style="background:none;border:none;font-size:1.1rem;cursor:pointer;color:var(--text-light)"' + (s.busy ? ' disabled' : '') + '>✕</button></div>';
+    if (s.result) {
+      var r = s.result;
+      h += '<div style="font-size:0.78rem;color:var(--text-light);margin-bottom:6px">Here is what Gethro made. Nothing has been added to your memory yet.</div>';
+      h += '<div style="white-space:pre-wrap;font-size:0.88rem;line-height:1.5;border:1px solid var(--border);border-radius:8px;padding:10px;max-height:40vh;overflow:auto;background:var(--surface2)">' + _apEsc(r.english) + '</div>';
+      if (r.truncated) h += '<div style="font-size:0.78rem;color:var(--rose);margin-top:6px">This was cut short because the pages were long. Try fewer pages at a time.</div>';
+      if (r.original) h += '<div style="font-size:0.75rem;color:var(--text-light);margin-top:6px">The original wording will be kept with the first photo.</div>';
+      h += '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><button type="button" data-ap="insert" style="' + _apBtnCss(true, false) + '">Add to my memory</button>' +
+        '<button type="button" data-ap="discard" style="' + _apBtnCss(false, false) + '">Discard</button></div>';
+    } else if (s.busy) {
+      h += '<div style="padding:18px 4px;text-align:center;font-size:0.9rem">Gethro is looking at ' + (pickedCount > 1 ? 'your photos' : 'your photo') + '…<br><span style="font-size:0.78rem;color:var(--text-light)">Several pages can take up to a minute.</span></div>';
+    } else {
+      h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">';
+      _AP_CHIPS.forEach(function (c) {
+        var on = s.chip === c.id;
+        h += '<button type="button" data-ap="chip" data-chip="' + c.id + '" aria-pressed="' + on + '" style="padding:6px 12px;border-radius:16px;font-size:0.82rem;font-family:Lato,sans-serif;cursor:pointer;border:1px solid ' + (on ? 'var(--gold)' : 'var(--border)') + ';background:' + (on ? 'var(--gold)' : 'var(--surface)') + ';color:' + (on ? '#fff' : 'var(--text)') + '">' + c.label + '</button>';
+      });
+      h += '</div>';
+      if (multi) {
+        h += '<div style="font-size:0.78rem;color:var(--text-light);margin-bottom:4px">Which photos? They are read in this order, as pages of one piece (up to ' + cap + (isPremium() ? '' : ' on the free plan') + ').</div>';
+        h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">';
+        s.photos.forEach(function (p, i) {
+          h += '<label style="display:flex;flex-direction:column;align-items:center;gap:3px;font-size:0.68rem;cursor:pointer">' +
+            (p.preview ? '<img src="' + _apEsc(p.preview) + '" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:2px solid ' + (s.picked[i] ? 'var(--gold)' : 'var(--border)') + '">' : '<div style="width:56px;height:56px;border-radius:6px;background:var(--surface2)"></div>') +
+            '<span><input type="checkbox" data-ap="pick" data-i="' + i + '"' + (s.picked[i] ? ' checked' : '') + '> ' + (i + 1) + '</span></label>';
+        });
+        h += '</div>';
+      }
+      var chipObj = _AP_CHIPS.filter(function (c) { return c.id === s.chip; })[0];
+      var noText = (s.chip === 'caption');
+      h += '<input type="text" data-ap="text" maxlength="400" value="' + _apEsc(s.text) + '" placeholder="' + _apEsc(noText ? 'Not used for Caption this' : (chipObj ? chipObj.hint : 'Pick one above, then add your own words if you like')) + '"' + (noText ? ' disabled' : '') +
+        ' style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:0.85rem;background:var(--surface);color:var(--text);font-family:Lato,sans-serif;margin-bottom:10px">';
+      h += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:0.82rem;margin-bottom:6px;cursor:pointer"><input type="checkbox" data-ap="tick"' + (_apTicked ? ' checked' : '') + ' style="margin-top:3px"> <span>These photos are mine, or I have permission to use them.</span></label>';
+      h += '<div style="font-size:0.72rem;color:var(--text-light);margin-bottom:10px">Gethro will read the photo. This uses some of your AI allowance.</div>';
+      if (s.error) h += '<div style="font-size:0.8rem;color:var(--rose);margin-bottom:8px">' + _apEsc(s.error) + '</div>';
+      var ready = !!s.chip && _apTicked && pickedCount > 0;
+      h += '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" data-ap="ask" style="' + _apBtnCss(true, !ready) + '"' + (ready ? '' : ' disabled') + '>Ask Gethro</button>' +
+        '<button type="button" data-ap="close" style="' + _apBtnCss(false, false) + '">Cancel</button></div>';
+    }
+    h += '</div>';
+    o.innerHTML = h;
+  }
+  function _apPickedList() {
+    var s = _apState, out = [];
+    if (!s) return out;
+    if (s.chip === 'caption') { out.push(s.photos[s.tapped]); return out; }   // a caption is for the one photo that was tapped
+    s.photos.forEach(function (p, i) { if (s.picked[i]) out.push(p); });
+    return out;
+  }
+  function _apBlobToB64(blob) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function (e) { resolve(String(e.target.result).split(',')[1]); };
+      r.onerror = function () { reject(new Error('read failed')); };
+      r.readAsDataURL(blob);
+    });
+  }
+  // The blob to send for one photo. Add Memory: the original file. A stored photo: its stored copy.
+  async function _apBlobFor(p) {
+    if (p.item) return p.item.file;
+    var url = photoUrlCache[p.entry.photo_url] || await getSignedUrl(p.entry.photo_url);
+    if (!url) throw new Error('no link');
+    var res = await fetch(url);
+    if (!res.ok) throw new Error('photo fetch ' + res.status);
+    return await res.blob();
+  }
+  async function _apImages(picked) {
+    var OK = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+    var blobs = [];
+    for (var i = 0; i < picked.length; i++) blobs.push(await _apBlobFor(picked[i]));
+    var total = blobs.reduce(function (n, b) { return n + b.size; }, 0);
+    var shrinkAll = total * 1.37 > 24000000;   // keep the whole request well under the server limit
+    var out = [];
+    for (var j = 0; j < blobs.length; j++) {
+      var b = blobs[j];
+      if (shrinkAll || b.size > 4800000 || OK.indexOf(b.type) === -1) b = await compressPhoto(b);   // the usual 1500 px copy
+      if (OK.indexOf(b.type) === -1) throw new Error('unsupported photo type');
+      out.push({ b64: await _apBlobToB64(b), type: b.type });
+    }
+    return out;
+  }
+  async function _apAsk() {
+    var s = _apState; if (!s || s.busy) return;
+    var picked = _apPickedList();
+    if (!s.chip || !_apTicked || !picked.length) return;
+    if (picked.length > _apCap()) { s.error = 'Up to ' + _apCap() + ' photos at a time' + (isPremium() ? '.' : ' on the free plan.'); _apRender(); return; }
+    s.busy = true; s.error = ''; _apRender();
+    try {
+      var out;
+      if (s.chip === 'caption') {
+        var f = await _apBlobFor(picked[0]);
+        var file = (f instanceof File) ? f : new File([f], 'photo.jpg', { type: f.type || 'image/jpeg' });
+        var cap = await describePhoto(file);   // shows the usual allowance panel itself if the limit is hit
+        out = cap ? { english: cap, original: '', truncated: false } : { error: 'Gethro could not caption that photo just now. Nothing was changed. You can try again.' };
+      } else {
+        var images = await _apImages(picked);
+        var res, data, busyTry = 0, ctl = new AbortController(), timer = setTimeout(function () { ctl.abort(); }, 190000);
+        try {
+          while (true) {
+            res = await fetch(AI_ENDPOINT, {
+              method: 'POST', signal: ctl.signal,
+              headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + sessionToken, 'apikey': SUPABASE_ANON },
+              body: JSON.stringify({ action: 'photo_ask', chip: s.chip, images: images, instruction: s.text || '' })
+            });
+            data = await res.json();
+            if ((res.status === 429 || data.rate_limited) && _rlIsBusyReason(data) && busyTry < 2) { busyTry++; await _rlBusyWait(data); continue; }
+            break;
+          }
+        } finally { clearTimeout(timer); }
+        if (res.status === 429 || data.rate_limited) {
+          if (_rlIsBusyReason(data)) out = { error: 'Gethro is busy with other photos right now. Please try again in a moment.' };
+          else {
+            _showRateLimitPanel({ reset_in_minutes: data.reset_in_minutes, calls_made: data.calls_made, calls_limit: data.calls_limit, tier: data.tier, context: 'photo ask' });
+            out = { error: 'You have used your AI allowance for now.' };
+          }
+        } else if (res.status === 400 && data.max_pages) {
+          out = { error: 'Up to ' + data.max_pages + ' photos at a time' + (data.tier === 'free' ? ' on the free plan.' : '.') };
+        } else if (res.status === 413) {
+          out = { error: data.too_big ? 'These photos are too big together. Try fewer pages.' : 'That photo is too big to send.' };
+        } else if (!res.ok || !data.ok) {
+          out = { error: 'Gethro hit a problem. Nothing was changed. You can try again.' };
+        } else if (data.notReadable) {
+          out = { error: (data.message || 'Gethro could not read that photo.') };
+        } else {
+          out = { english: data.english, original: data.original || '', truncated: !!data.truncated };
+        }
+      }
+      if (!_apState) return;   // closed while waiting: drop the answer, nothing was added
+      s.busy = false;
+      if (out.error) s.error = out.error; else s.result = out;
+    } catch (err) {
+      if (!_apState) return;
+      s.busy = false;
+      s.error = (err && err.name === 'AbortError') ? 'That took too long. Try fewer pages.' : 'Could not reach Gethro. Nothing was changed. Check your connection and try again.';
+      try { logActivity('photo_ask_failed', String(err && err.message || err).slice(0, 160), 'warn', 'AI'); } catch (e2) {}
+    }
+    _apRender();
+  }
+  // Keeps the original-language words with the first photo. Never blocks the insert; a failure is only logged.
+  async function _apKeepOriginal(first, original) {
+    try {
+      if (!first || !original) return;
+      var id = null;
+      if (first.item) {
+        var it = first.item, waited = 0;
+        while (it.sending && !it.entryId && waited < 8000) { await new Promise(function (r) { setTimeout(r, 400); }); waited += 400; }
+        if (it.entryId) id = it.entryId; else { it.aiDesc = original; return; }   // not saved yet: the save will carry it
+      } else { id = first.entry.id; }
+      if (!id) return;
+      var res = await fetch(DB_URL + '?id=eq.' + id, { method: 'PATCH', headers: { ...getAuthHeaders(), 'Prefer': 'return=minimal', 'Content-Type': 'application/json' }, body: JSON.stringify({ photo_ai_description: original }) });
+      if (res.ok) { var le = entries.find(function (x) { return x.id === id; }); if (le) le.photo_ai_description = original; }
+      else logActivity('photo_ask_original_failed', 'HTTP ' + res.status, 'warn', 'AI');
+    } catch (e) { try { logActivity('photo_ask_original_failed', String(e && e.message || e).slice(0, 160), 'warn', 'AI'); } catch (e2) {} }
+  }
+  async function _apInsert() {
+    var s = _apState; if (!s || !s.result) return;
+    var addition = String(s.result.english || '').trim();
+    if (!addition) return;
+    var first = _apPickedList()[0], original = s.result.original;
+    var mode = s.mode, memoryId = s.memoryId;
+    // A memory that is open on the Add Memory screen is changed there, so autosave cannot put the old words back
+    if (mode === 'card' && typeof _memEditEntryId !== 'undefined' && _memEditEntryId && _memEditEntryId === memoryId && document.getElementById('memAnswer')) mode = 'rec';
+    var btn = document.querySelector('#apOverlay [data-ap="insert"]'); if (btn) { btn.disabled = true; btn.textContent = 'Adding…'; }
+    try {
+      if (mode === 'rec') {
+        var ta = document.getElementById('memAnswer');
+        if (!ta) { s.error = 'The memory box is not open any more.'; s.result = null; _apRender(); return; }
+        await _mvBeforeChangeForm('aiRewrite');   // the words now are kept as 'Before AI rewrite'
+        var cur = ta.value.replace(/\s+$/, '');
+        ta.value = cur ? cur + '\n\n' + addition : addition;
+        ta.dispatchEvent(new Event('input', { bubbles: true }));   // autosave and the buttons notice
+        try { ta.focus(); ta.scrollTop = ta.scrollHeight; } catch (e0) {}
+      } else {
+        var m = entries.find(function (x) { return x.id === memoryId; });
+        if (!m) { s.error = 'That memory is not here any more.'; s.result = null; _apRender(); return; }
+        await _mvBeforeChange(memoryId, 'aiRewrite');
+        var base = String(m.answer || '').replace(/\s+$/, '');
+        var next = base ? base + '\n\n' + addition : addition;
+        var res = await fetch(DB_URL + '?id=eq.' + memoryId, { method: 'PATCH', headers: { ...getAuthHeaders(), 'Prefer': 'return=minimal', 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: next }) });
+        if (!res.ok) { s.error = 'Could not save that. Your memory is unchanged. You can try again.'; s.result = null; _apRender(); return; }
+        m.answer = next;
+        try { renderReviewEntries(); } catch (e1) {}
+      }
+      _apKeepOriginal(first, original);
+      _apClose();
+      toast('Added to your memory. You can undo it from Earlier versions.', 4000);
+    } catch (err) {
+      s.error = 'Could not add that just now. Your memory is unchanged.'; s.result = null; _apRender();
+      try { logActivity('photo_ask_insert_failed', String(err && err.message || err).slice(0, 160), 'warn', 'AI'); } catch (e3) {}
+    }
+  }
+  // One delegated listener for the whole page (capture phase, so a card's own click handlers do not also run).
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    var open = t.closest && t.closest('[data-ask-photo]');
+    if (open) {
+      e.preventDefault(); e.stopPropagation();
+      var mode = open.dataset.askPhoto;
+      if (mode === 'rec') _apOpen('rec', null, open.dataset.mediaIndex);
+      else _apOpen('card', open.dataset.id, open.dataset.photoId);
+      return;
+    }
+    var ov = document.getElementById('apOverlay');
+    if (!ov || !ov.contains(t)) return;
+    e.stopPropagation();
+    if (t === ov && _apState && !_apState.busy) { _apClose(); return; }   // tap outside the box
+    var el = t.closest('[data-ap]'); if (!el || !_apState) return;
+    var a = el.dataset.ap, s = _apState;
+    if (a === 'close' && !s.busy) _apClose();
+    else if (a === 'chip') { s.chip = el.dataset.chip; s.error = ''; _apRender(); }
+    else if (a === 'ask') _apAsk();
+    else if (a === 'insert') _apInsert();
+    else if (a === 'discard') { s.result = null; s.error = ''; _apRender(); }
+  }, true);
+  document.addEventListener('change', function (e) {
+    var el = e.target; if (!el || !el.dataset || !el.dataset.ap || !_apState) return;
+    var s = _apState;
+    if (el.dataset.ap === 'tick') { _apTicked = !!el.checked; _apRender(); }
+    else if (el.dataset.ap === 'pick') {
+      var i = parseInt(el.dataset.i, 10);
+      if (el.checked && Object.keys(s.picked).filter(function (k) { return s.picked[k]; }).length >= _apCap()) { el.checked = false; s.error = 'Up to ' + _apCap() + ' photos at a time' + (isPremium() ? '.' : ' on the free plan.'); _apRender(); return; }
+      s.picked[i] = !!el.checked; s.error = ''; _apRender();
+    }
+  }, true);
+  document.addEventListener('input', function (e) {
+    var el = e.target; if (el && el.dataset && el.dataset.ap === 'text' && _apState) _apState.text = el.value;
+  }, true);
 
   async function savePhotoEntry() {
     if (!currentUser)           return toast('Please sign in first');
@@ -23379,8 +23684,9 @@
               const isSingle = entryPhotos.length === 1;
               const maxW = isSingle ? '100%' : 'calc(50% - 4px)';
               const maxH = isSingle ? '280px' : '220px';
-              return '<div style="flex:1;min-width:140px;max-width:' + maxW + ';border-radius:8px;overflow:hidden;background:#f0ece4;display:flex;align-items:center;justify-content:center;max-height:' + maxH + '">' +
+              return '<div style="position:relative;flex:1;min-width:140px;max-width:' + maxW + ';border-radius:8px;overflow:hidden;background:#f0ece4;display:flex;align-items:center;justify-content:center;max-height:' + maxH + '">' +
                 (url ? '<img src="' + url + '" alt="photo" style="width:100%;max-height:' + maxH + ';object-fit:contain;display:block">' : '<div style="height:160px;display:flex;align-items:center;justify-content:center;font-size:1.5rem">📷</div>') +
+                (e.id && p.id && !_selectMode ? '<button type="button" data-ask-photo="card" data-id="' + e.id + '" data-photo-id="' + p.id + '" style="position:absolute;right:6px;bottom:6px;padding:3px 9px;border-radius:12px;border:none;background:rgba(0,0,0,0.55);color:#fff;font-size:0.7rem;cursor:pointer;font-family:Lato,sans-serif">\u2728 Ask Gethro</button>' : '') +
                 '</div>';
             }).join('') +
           '</div>'
@@ -26107,7 +26413,7 @@
       const allEntryPhotos = e.photo_url ? [e, ...childPhotos] : childPhotos;
       const photoStripHtml = allEntryPhotos.length
         ? '<div id="photostrip-' + safeId + '" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
-            allEntryPhotos.map(p => '<div class="timeline-photo-thumb" id="tthumb-' + p.timestamp.replace(/[:.+]/g,'-') + '" style="width:72px;height:72px;background:var(--surface2);border-radius:6px;overflow:hidden;flex-shrink:0">⏳</div>').join('') +
+            allEntryPhotos.map(p => '<div style="display:flex;flex-direction:column;align-items:center;gap:2px"><div class="timeline-photo-thumb" id="tthumb-' + p.timestamp.replace(/[:.+]/g,'-') + '" style="width:72px;height:72px;background:var(--surface2);border-radius:6px;overflow:hidden;flex-shrink:0">⏳</div>' + (e.id && p.id ? '<button type="button" data-ask-photo="card" data-id="' + e.id + '" data-photo-id="' + p.id + '" style="background:none;border:none;padding:0;font-size:0.64rem;color:var(--gold-dark);cursor:pointer;white-space:nowrap;font-family:Lato,sans-serif">\u2728 Ask Gethro</button>' : '') + '</div>').join('') +
           '</div>'
         : '';
 
