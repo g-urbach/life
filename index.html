@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.446">
+  <meta name="lifetold-version" content="v7.447">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -5538,7 +5538,7 @@
   // ⚠️  DEPLOY_NOTES must reference APP_VERSION constant — never a hardcoded string
   // ⚠️  LAST STEP before presenting file: grep old version, confirm zero stale refs
   // ═══════════════════════════════════════════════════════════════════════════════
-  const APP_VERSION = 'v7.446';
+  const APP_VERSION = 'v7.447';
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -15049,8 +15049,7 @@
   function renderUnifiedMediaStrip() {
     var strip = document.getElementById('recMediaStrip');
     if (!strip) return;
-    var _apBar = document.getElementById('recAskPhotoBtn');
-    if (_apBar) _apBar.style.display = recPhotos.length ? '' : 'none';   // one Ask Gethro button for all photos, beside Review with AI
+    _apRefreshBtn();   // one Ask Gethro button for all photos (saved or just added), beside Review with AI
 
     var html = '';
 
@@ -15328,7 +15327,20 @@
   function _apPhotosFor(mode, memoryId, tappedIdx) {
     var list = [];
     if (mode === 'rec') {
-      recPhotos.forEach(function (item, i) { list.push({ label: 'Photo ' + (i + 1), item: item, preview: item.preview }); });
+      // Saved photos of the memory that is open (Edit with Gethro, or autosaved) come first, then photos added just now (not counted twice)
+      var eid = (typeof _memEditEntryId !== 'undefined') ? _memEditEntryId : null, saved = [], savedIds = {};
+      if (eid) {
+        var pm = entries.find(function (x) { return x.id === eid; });
+        if (pm && pm.photo_url) saved.push(pm);
+        entries.filter(function (c) { return c.parent_entry_id === eid && c.photo_url; })
+          .sort(function (a, b) { return new Date(a.timestamp) - new Date(b.timestamp); })
+          .forEach(function (c) { saved.push(c); });
+      }
+      saved.forEach(function (sp) { savedIds[sp.id] = true; list.push({ label: 'Photo ' + (list.length + 1), entry: sp, preview: photoUrlCache[sp.photo_url] || '' }); });
+      recPhotos.forEach(function (item) {
+        if (item.removed || (item.entryId && savedIds[item.entryId])) return;
+        list.push({ label: 'Photo ' + (list.length + 1), item: item, preview: item.preview });
+      });
     } else {
       var m = entries.find(function (x) { return x.id === memoryId; });
       if (!m) return list;
@@ -15340,6 +15352,11 @@
       photos.forEach(function (p, i) { list.push({ label: 'Photo ' + (i + 1), entry: p, preview: photoUrlCache[p.photo_url] || '' }); });
     }
     return list;
+  }
+  // The one Ask Gethro button on Add Memory / Edit with Gethro: shown whenever the memory has photos (saved or just added)
+  function _apRefreshBtn() {
+    var b = document.getElementById('recAskPhotoBtn');
+    if (b) { try { b.style.display = _apPhotosFor('rec').length ? '' : 'none'; } catch (e) { b.style.display = 'none'; } }
   }
   function _apOpen(mode, memoryId, tappedKey) {
     if (!currentUser) { toast('Please sign in first'); return; }
@@ -20572,7 +20589,7 @@
     const queued = _editPanelPhotos[entryId] || [];
     // Keep existing photo children (already rendered as static thumbs with id ephoto-*)
     // Just re-render queued new ones + add button at end
-    const existingThumbs = [...strip.querySelectorAll('[id^="ephoto-"]')].map(el => el.outerHTML).join('');
+    const existingThumbs = Array.from(strip.children).filter(el => /^ephoto-/.test(el.id)).map(el => el.outerHTML).join('');   // direct children only: the inner thumb also starts with ephoto-, which used to copy every old photo twice
     const newThumbs = queued.map((p, i) =>
       `<div style="display:flex;flex-direction:column;gap:4px;align-items:center">
         <div style="position:relative">
@@ -20707,6 +20724,22 @@
       // The edit panel will close as part of the re-render; user can re-open if needed.
       _refreshActivePanel();
     } catch(e) { dbgErr('DELETE-CHILD', e.message); toast('Error deleting attachment'); }
+  }
+
+  // Delete one attachment (photo, recording or accepted response) from the 'Attached to this memory' box on Add Memory / Edit with Gethro
+  async function memDeleteAttachment(childId, btn) {
+    if (!childId || !currentUser) return;
+    if (!confirm('Delete this attachment? This cannot be undone.')) return;
+    try {
+      var res = await fetch(DB_URL + '?id=eq.' + childId + '&user_id=eq.' + currentUser.id, { method: 'DELETE', headers: getAuthHeaders() });
+      if (!res.ok) { toast('Could not delete — try again'); return; }
+      entries = entries.filter(function(e) { return e.id !== childId; });
+      for (var i = recPhotos.length - 1; i >= 0; i--) { if (recPhotos[i].entryId === childId) recPhotos.splice(i, 1); }
+      var row = btn && btn.closest ? btn.closest('[data-mem-att]') : null; if (row) row.remove();
+      try { renderUnifiedMediaStrip(); } catch (e2) {}
+      _apRefreshBtn();
+      toast('Attachment deleted ✓');
+    } catch (e) { dbgErr('DELETE-CHILD', e.message); toast('Error deleting attachment'); }
   }
 
   async function loadEditPanelPhotoThumbs(entryId) {
@@ -23233,24 +23266,32 @@
         html += '<div id="mem-static-placeholder-' + entryId + '" style="font-size:0.82rem;color:var(--text-light);font-style:italic">Loading responses…</div>';
       }
 
+      // Photos show as small pictures (numbered in the order Gethro reads them), and Delete works
+      var _photoNo = 0;
+      function _memThumb(pu) {
+        var c = photoUrlCache[pu] || '';
+        return '<img data-mem-thumb="' + escHtml(pu) + '" alt="" ' + (c ? 'src="' + escHtml(c) + '" ' : '') + 'style="width:44px;height:44px;object-fit:cover;border-radius:6px;flex-shrink:0;background:var(--surface2)">';
+      }
       if (e.photo_url) {
+        _photoNo++;
         html += '<div style="display:flex;align-items:center;gap:8px;background:var(--surface);border-radius:8px;padding:8px 10px;margin-bottom:6px">' +
-          '<span style="font-size:1rem">📷</span>' +
-          '<span style="font-size:0.82rem;color:var(--text);flex:1">Entry photo</span>' +
+          _memThumb(e.photo_url) +
+          '<span style="font-size:0.82rem;color:var(--text);flex:1">Photo ' + _photoNo + '</span>' +
         '</div>';
       }
       photoKids.forEach(function(p) {
-        html += '<div style="display:flex;align-items:center;gap:8px;background:var(--surface);border-radius:8px;padding:8px 10px;margin-bottom:6px">' +
-          '<span style="font-size:1rem">📷</span>' +
-          '<span style="font-size:0.82rem;color:var(--text);flex:1">' + escHtml(p.answer && p.answer !== 'Photo' ? p.answer : 'Attached photo') + '</span>' +
-          (p.id ? '<button style="font-size:0.72rem;padding:2px 8px;border-radius:6px;background:none;border:1px solid var(--rose);color:var(--rose);cursor:pointer;font-family:\'Lato\',sans-serif">Delete</button>' : '') +
+        _photoNo++;
+        html += '<div data-mem-att="' + escHtml(p.id || '') + '" style="display:flex;align-items:center;gap:8px;background:var(--surface);border-radius:8px;padding:8px 10px;margin-bottom:6px">' +
+          _memThumb(p.photo_url) +
+          '<span style="font-size:0.82rem;color:var(--text);flex:1">' + escHtml(p.answer && p.answer !== 'Photo' ? p.answer : 'Photo ' + _photoNo) + '</span>' +
+          (p.id ? '<button type="button" data-action="mem-delete-attachment" data-child-id="' + escHtml(p.id) + '" style="font-size:0.72rem;padding:2px 8px;border-radius:6px;background:none;border:1px solid var(--rose);color:var(--rose);cursor:pointer;font-family:\'Lato\',sans-serif">Delete</button>' : '') +
         '</div>';
       });
       audioKids.forEach(function(a) {
-        html += '<div style="display:flex;align-items:center;gap:8px;background:var(--surface);border-radius:8px;padding:8px 10px;margin-bottom:6px;border-left:3px solid var(--gold)">' +
+        html += '<div data-mem-att="' + escHtml(a.id || '') + '" style="display:flex;align-items:center;gap:8px;background:var(--surface);border-radius:8px;padding:8px 10px;margin-bottom:6px;border-left:3px solid var(--gold)">' +
           '<span style="font-size:1rem">🎵</span>' +
           '<span style="font-size:0.82rem;color:var(--text);flex:1">' + escHtml(a.answer && a.answer !== 'Audio' ? a.answer : 'Audio clip') + '</span>' +
-          (a.id ? '<button style="font-size:0.72rem;padding:2px 8px;border-radius:6px;background:none;border:1px solid var(--rose);color:var(--rose);cursor:pointer;font-family:\'Lato\',sans-serif">Delete</button>' : '') +
+          (a.id ? '<button type="button" data-action="mem-delete-attachment" data-child-id="' + escHtml(a.id) + '" style="font-size:0.72rem;padding:2px 8px;border-radius:6px;background:none;border:1px solid var(--rose);color:var(--rose);cursor:pointer;font-family:\'Lato\',sans-serif">Delete</button>' : '') +
         '</div>';
       });
       // Already-accepted community feedback (child entries) — Delete only
@@ -23274,6 +23315,17 @@
 
       emp.innerHTML = html;
       emp.style.display = 'block';
+      _apRefreshBtn();   // the memory has saved photos: show the Translate or analyse photos button
+      Array.prototype.forEach.call(emp.querySelectorAll('img[data-mem-thumb]'), function(im) {   // small pictures for the saved photos
+        if (im.getAttribute('src')) return;
+        var pu = im.getAttribute('data-mem-thumb');
+        getSignedUrl(pu).then(function(u) {
+          if (!u) return;
+          photoUrlCache[pu] = u;
+          Array.prototype.forEach.call(document.querySelectorAll('#memExistingMediaPanel img[data-mem-thumb]'), function(x) { if (x.getAttribute('data-mem-thumb') === pu) x.setAttribute('src', u); });
+          _apRefreshBtn();
+        });
+      });
 
       // ── Pending (unaccepted) share feedback — fetched from life_share_feedback ──
       // Uses PostgREST embed to pull the share note from life_share_tokens in one request.
@@ -38085,6 +38137,7 @@
           break;
         }
         // ── Delete existing photo/audio child entry from edit panel ──
+        case 'mem-delete-attachment': memDeleteAttachment(btn.dataset.childId || null, btn); break;
         case 'delete-child-entry': {
           var _childId  = btn.dataset.childId  || null;
           var _parentId = btn.dataset.parentId || null;
