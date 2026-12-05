@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.451">
+  <meta name="lifetold-version" content="v7.452">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -5550,7 +5550,7 @@
   // ⚠️  DEPLOY_NOTES must reference APP_VERSION constant — never a hardcoded string
   // ⚠️  LAST STEP before presenting file: grep old version, confirm zero stale refs
   // ═══════════════════════════════════════════════════════════════════════════════
-  const APP_VERSION = 'v7.451';
+  const APP_VERSION = 'v7.452';
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -9491,7 +9491,7 @@
 
     // AUTH-WAIT-01: back from Google with a code? Say Signing you in straight away (before getSession, which can take 15 s on a phone)
     // and block a second sign-in until this one has finished or failed.
-    try { _ltHookSignInPageShow(); if (new URLSearchParams(window.location.search).get('code')) _ltStartSignInWait('google_return'); } catch (e) {}
+    try { _ltHookSignInPageShow(); if (new URLSearchParams(window.location.search).get('code') && !_ltStripStaleCode()) _ltStartSignInWait('google_return'); } catch (e) {}   // LOGIN-CODE-01
 
     // AUTH-DIAG-01: what the page looked like BEFORE the auth library ran (the library removes the sign-in verifier as it works).
     var _diagPre = {};
@@ -9628,6 +9628,7 @@
 
     sb.auth.onAuthStateChange(async (event, session) => {
       dbg('AUTH','Event:', event, session ? session.user.email : 'no session');
+      if (session && (event === 'INITIAL_SESSION' || event === 'SIGNED_IN')) { try { _ltStripCodeParam(); } catch (e) {} }   // LOGIN-CODE-01: the exchange (if any) is finished, the code is spent
       // LOGIN-ALERT-01 (2026-11-27): on the page that completes a Google sign-in, getSession() above has already
       // finished the code exchange before this listener exists, so the listener is first told INITIAL_SESSION,
       // not SIGNED_IN, and the Sign-in alert never ran unless a later focus return fired SIGNED_IN inside 15s.
@@ -10053,6 +10054,43 @@
         logActivity('auth_verifier_missing', bk ? ('no usable copy (saved ' + age + 's earlier)') : 'no copy was saved (this browser did not start the sign-in, or the copy was removed)', 'warn', 'AUTH');
       }
     } catch (e) {}
+  }
+  // LOGIN-CODE-01 (2026-12-05): a page opened with an OLD ?code= (left in the address bar by a sign-in days ago; a bookmark, a restored tab or an address
+  // suggestion brings it back) can never exchange it, because the sign-in key was used up. prod 2026-12-04 20:45 to 23:36 and 2026-12-05 11:47 to 11:51: six loads,
+  // each showed Signing you in, logged auth_verifier_missing, then restored the session from 30 Nov (age_s 387085 to 441415). So: when the code cannot be
+  // exchanged AND a saved session exists, take the code out of the address and carry on. A real return from Google is never touched: it has the sign-in key
+  // (or the AUTH-VERIFIER-01 copy), or there is no saved session, and then the normal path runs.
+  function _ltStripCodeParam() {
+    try {
+      var u = new URL(window.location.href);
+      if (!u.searchParams.has('code')) return false;
+      u.searchParams.delete('code');
+      var qs = u.searchParams.toString();
+      history.replaceState(history.state, '', u.pathname + (qs ? '?' + qs : '') + u.hash);
+      return true;
+    } catch (e) { return false; }
+  }
+  function _ltHasSavedSession() {
+    try {
+      return Object.keys(localStorage).some(function(k) {
+        if (!/^sb-.+-auth-token$/.test(k)) return false;
+        var v = JSON.parse(localStorage.getItem(k) || 'null');
+        return !!(v && (v.access_token || v.refresh_token));
+      });
+    } catch (e) { return false; }
+  }
+  function _ltStripStaleCode() {   // true = it was stale and has been removed from the address
+    try {
+      if (!new URLSearchParams(window.location.search).get('code')) return false;
+      if (Object.keys(localStorage).some(function(k) { return /code-verifier/.test(k); })) return false;
+      var bk = null; try { bk = JSON.parse(localStorage.getItem('lt_pkce_backup') || 'null'); } catch (e) {}
+      var age = bk && bk.t ? (Date.now() - bk.t) / 1000 : null;
+      if (bk && bk.k && bk.v && age != null && age < 600) return false;   // AUTH-VERIFIER-01 can put the key back: a real return
+      if (!_ltHasSavedSession()) return false;                            // nothing to fall back on: the normal failure path explains it
+      if (!_ltStripCodeParam()) return false;
+      try { logActivity('stale_code_stripped', 'page opened with an old ?code= and a saved session; code removed from the address, nothing to exchange', 'info', 'AUTH'); } catch (e) {}
+      return true;
+    } catch (e) { return false; }
   }
   function _ltGoToProvider(r) {
     var url = r && r.data && r.data.url;
