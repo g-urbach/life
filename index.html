@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.479">
+  <meta name="lifetold-version" content="v7.480">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -5610,7 +5610,7 @@
   
   
   
-  const APP_VERSION = 'v7.479';
+  const APP_VERSION = 'v7.480';
   
   
   
@@ -35535,12 +35535,27 @@
   function playCanBuy() { return isAndroidApp() && 'getDigitalGoodsService' in window && 'PaymentRequest' in window; }
   function playService() { return window.getDigitalGoodsService('https://play.google.com/billing'); }
 
+  
+  function playMsg(text) {
+    var ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px';
+    ov.innerHTML = '<div style="background:#fff;color:#2b2118;border-radius:14px;padding:20px;max-width:360px;width:100%;font-size:.9rem;line-height:1.5"></div>';
+    var box = ov.firstChild; box.textContent = text;
+    var b = document.createElement('button'); b.className = 'btn'; b.textContent = 'OK'; b.style.marginTop = '12px';
+    b.onclick = function () { ov.remove(); }; box.appendChild(document.createElement('br')); box.appendChild(b);
+    document.body.appendChild(ov);
+  }
+  function playWhy(e) { return e ? ((e.name || 'Error') + ': ' + (e.message || e)) : 'unknown'; }
+  
+  function playLog(step, why) { try { dbgErr('PLAY', step + ' | ' + why + ' | tier=' + (isPremium() ? 'premium' : 'free') + ' | digitalGoods=' + ('getDigitalGoodsService' in window) + ' | paymentRequest=' + ('PaymentRequest' in window)); } catch (e) {} }
+
   async function playVerify(token) {
     var res = await fetch(SUPABASE_URL + '/functions/v1/PLAY_BILLING', {
       method: 'POST',
       headers: { apikey: getAuthHeaders().apikey, Authorization: getAuthHeaders().Authorization, 'Content-Type': 'application/json' },
       body: JSON.stringify({ purchaseToken: token })
     });
+    if (!res.ok) { var _t = ''; try { _t = (await res.text()).substring(0, 200); } catch (e) {} playLog('verify_failed', 'PLAY_BILLING HTTP ' + res.status + ' ' + _t); }
     return res.ok;
   }
 
@@ -35552,7 +35567,7 @@
       var list = await (await playService()).listPurchases();
       for (var i = 0; i < list.length; i++) { if (await playVerify(list[i].purchaseToken)) ok = true; }
       if (ok) { await loadSubscriptionTier(); renderPremiumSettingsSection(); }
-    } catch (e) {}
+    } catch (e) { playLog('restore_failed', playWhy(e)); }
     return ok;
   }
 
@@ -35562,13 +35577,14 @@
       var request = new PaymentRequest([{ supportedMethods: 'https://play.google.com/billing', data: { sku: sku } }]);
       response = await request.show();
     } catch (e) {
-      if (!e || e.name !== 'AbortError') toast('Google Play could not start the purchase.');
+      if (!e || e.name !== 'AbortError') { playLog('purchase_start_failed', 'sku=' + sku + ' ' + playWhy(e)); playMsg('Google Play could not start the purchase. We have been told and will look into it.'); }
       return;
     }
     var ok = false;
-    try { ok = await playVerify(response.details.purchaseToken || response.details.token); } catch (e) {}
+    try { ok = await playVerify(response.details.purchaseToken || response.details.token); } catch (e) { playLog('verify_threw', 'sku=' + sku + ' ' + playWhy(e)); }
     try { await response.complete(ok ? 'success' : 'fail'); } catch (e) {}
-    if (!ok) { toast('Payment received but not confirmed yet. Tap Restore purchase in a moment.'); return; }
+    if (!ok) { playMsg('Google took the payment but LifeTold could not confirm it yet. Open Get Premium and tap Restore purchase in a moment.'); return; }
+    logActivity('play_purchase_ok', 'sku=' + sku, 'info', 'PLAY');
     await loadSubscriptionTier();
     renderPremiumSettingsSection();
     var ov = document.getElementById('playPaywall'); if (ov) ov.remove();
@@ -35577,9 +35593,13 @@
 
   async function openPlayPaywall() {
     if (!playCanBuy() || !currentUser) return;
-    var items;
-    try { items = await (await playService()).getDetails(PLAY_IDS); } catch (e) { items = []; }
-    if (!items.length) { toast('Google Play plans are not available yet.'); return; }
+    var items, why = '';
+    try { items = await (await playService()).getDetails(PLAY_IDS); } catch (e) { items = []; why = playWhy(e); }
+    if (!items.length) {
+      playLog('no_plans', 'getDetails(' + PLAY_IDS.join(',') + ') ' + (why ? 'threw ' + why : 'returned an empty list'));
+      playMsg('Google Play did not return the subscription plans. We have been told and will look into it. Please try again later.');
+      return;
+    }
     items.sort(function (a, b) { return PLAY_IDS.indexOf(a.itemId) - PLAY_IDS.indexOf(b.itemId); });
     var old = document.getElementById('playPaywall'); if (old) old.remove();
     var ov = document.createElement('div');
