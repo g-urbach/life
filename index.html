@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.483">
+  <meta name="lifetold-version" content="v7.484">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -5610,7 +5610,7 @@
   
   
   
-  const APP_VERSION = 'v7.483';
+  const APP_VERSION = 'v7.484';
   
   
   
@@ -35547,44 +35547,97 @@
   }
   function playWhy(e) { return e ? ((e.name || 'Error') + ': ' + (e.message || e)) : 'unknown'; }
   
-  function playDetail(step, why) { return step + ' | ' + (typeof why === 'string' ? why : playWhy(why)) + ' | tier=' + (isPremium() ? 'premium' : 'free') + ' | digitalGoods=' + ('getDigitalGoodsService' in window) + ' | paymentRequest=' + ('PaymentRequest' in window); }
-  function playLog(step, why) { var d = playDetail(step, why); notifyDev('error', 'PLAY', d); logActivity('app_error', d, 'error', 'PLAY'); }
+  
+  function playDetail(step, why, withTrail) {
+    var d = step + ' | ' + (typeof why === 'string' ? why : playWhy(why)) + ' | tier=' + (isPremium() ? 'premium' : 'free') + ' | digitalGoods=' + ('getDigitalGoodsService' in window) + ' | paymentRequest=' + ('PaymentRequest' in window) + ' | online=' + navigator.onLine;
+    if (withTrail) { try { var t = _dbgTrailSnapshot(); if (t) d += '\n--- recent trail ---\n' + t; } catch (e) { notifyDev('warn', 'PLAY', 'trail read failed: ' + (e && e.message)); } }
+    return d;
+  }
+  function playLog(step, why) { notifyDev('error', 'PLAY', playDetail(step, why)); logActivity('app_error', playDetail(step, why, true), 'error', 'PLAY'); }
 
+  
+  var PLAY_MSG = {
+    other_account: 'This Google Play subscription is already linked to a different LifeTold account. Please sign in with that account.',
+    sign_in: 'Please sign in again, then tap Restore purchase.',
+    general: 'We could not switch Premium on just yet. If you were charged, open Get Premium and tap Restore purchase in a few minutes.',
+    start: 'Sorry, something went wrong and the purchase did not start. Please try again later.',
+    plans: 'Sorry, Premium cannot be bought right now. Please try again later.'
+  };
+  
+  var PLAY_SERVER_LOGGED = [400, 401, 402, 409, 500, 502];
+
+  
   async function playVerify(token) {
-    var res = await fetch(SUPABASE_URL + '/functions/v1/PLAY_BILLING', {
-      method: 'POST',
-      headers: { apikey: getAuthHeaders().apikey, Authorization: getAuthHeaders().Authorization, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ purchaseToken: token })
-    });
-    if (!res.ok) { var _t = ''; try { _t = (await res.text()).substring(0, 200); } catch (e) {} playLog('verify_failed', 'PLAY_BILLING HTTP ' + res.status + ' ' + _t); }
-    return res.ok;
+    var res;
+    try {
+      res = await fetch(SUPABASE_URL + '/functions/v1/PLAY_BILLING', {
+        method: 'POST',
+        headers: { apikey: getAuthHeaders().apikey, Authorization: getAuthHeaders().Authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ purchaseToken: token })
+      });
+    } catch (e) {
+      notifyDev('error', 'PLAY', playDetail('verify_unreachable', e));
+      logActivity('app_error', playDetail('verify_unreachable', e, true), 'error', 'PLAY');
+      return 'net';
+    }
+    if (res.ok) { dbg('PLAY', 'server confirmed the purchase'); return 'ok'; }
+    var code = 'http_' + res.status, txt = '';
+    try { txt = await res.text(); var j = JSON.parse(txt); if (j && j.error) code = String(j.error); } catch (e) { logActivity('app_warning', playDetail('verify_reply_unreadable', 'HTTP ' + res.status + ' ' + txt.substring(0, 100), true), 'warn', 'PLAY'); }
+    if (PLAY_SERVER_LOGGED.indexOf(res.status) >= 0 && code.indexOf('http_') !== 0) {
+      logActivity('play_verify_refused', playDetail('verify_refused', 'HTTP ' + res.status + ' ' + code), 'warn', 'PLAY');
+    } else {
+      notifyDev('error', 'PLAY', playDetail('verify_refused', 'HTTP ' + res.status + ' ' + txt.substring(0, 100)));
+      logActivity('app_error', playDetail('verify_refused', 'HTTP ' + res.status + ' ' + txt.substring(0, 150), true), 'error', 'PLAY');
+    }
+    return code;
   }
 
   
-  async function playRestore() {
-    if (!playCanBuy() || !currentUser) return false;
-    var ok = false;
+  
+  async function playRestore(manual) {
+    if (!playCanBuy() || !currentUser) return 'none';
+    var result = 'none';
     try {
       var list = await (await playService()).listPurchases();
-      for (var i = 0; i < list.length; i++) { if (await playVerify(list[i].purchaseToken)) ok = true; }
-      if (ok) { await loadSubscriptionTier(); renderPremiumSettingsSection(); }
-    } catch (e) { notifyDev('error', 'PLAY', playDetail('restore_failed', e)); logActivity('app_error', playDetail('restore_failed', e), 'error', 'PLAY'); }
-    return ok;
+      dbg('PLAY', 'restore: Google holds ' + list.length + ' purchase(s), manual=' + !!manual);
+      if (list.length || manual) logActivity('play_restore_run', 'purchases=' + list.length + ' | manual=' + !!manual, 'info', 'PLAY');
+      for (var i = 0; i < list.length; i++) {
+        var r = await playVerify(list[i].purchaseToken);
+        if (r === 'ok') result = 'ok'; else if (result !== 'ok') result = r;
+      }
+      if (result === 'ok') { await loadSubscriptionTier(); renderPremiumSettingsSection(); }
+    } catch (e) {
+      notifyDev('error', 'PLAY', playDetail('restore_failed', e));
+      logActivity('app_error', playDetail('restore_failed', e, true), 'error', 'PLAY');
+      result = 'error';
+    }
+    return result;
   }
 
   async function playBuy(sku) {
     var response;
+    dbg('PLAY', 'plan chosen: ' + sku);
+    logActivity('play_plan_chosen', 'sku=' + sku, 'info', 'PLAY');
     try {
       var request = new PaymentRequest([{ supportedMethods: 'https://play.google.com/billing', data: { sku: sku } }]);
       response = await request.show();
     } catch (e) {
-      if (!e || e.name !== 'AbortError') { notifyDev('error', 'PLAY', playDetail('purchase_start_failed', e)); logActivity('app_error', playDetail('purchase_start_failed', e), 'error', 'PLAY'); playMsg('Sorry, something went wrong and the purchase did not start. Please try again later.'); }
+      if (e && e.name === 'AbortError') { logActivity('play_sheet_cancelled', 'sku=' + sku, 'info', 'PLAY'); return; }
+      notifyDev('error', 'PLAY', playDetail('purchase_start_failed', e));
+      logActivity('app_error', playDetail('purchase_start_failed', e, true), 'error', 'PLAY');
+      playMsg(PLAY_MSG.start);
       return;
     }
-    var ok = false;
-    try { ok = await playVerify(response.details.purchaseToken || response.details.token); } catch (e) { notifyDev('error', 'PLAY', playDetail('verify_threw', e)); logActivity('app_error', playDetail('verify_threw', e), 'error', 'PLAY'); }
-    try { await response.complete(ok ? 'success' : 'fail'); } catch (e) {}
-    if (!ok) { playMsg('Your payment went through, but Premium is not switched on yet. Open Get Premium and tap Restore purchase in a moment.'); return; }
+    var det = response.details || {};
+    var token = det.purchaseToken || det.token || '';
+    logActivity('play_sheet_completed', 'sku=' + sku + ' | detailKeys=' + Object.keys(det).join(',') + ' | tokenLength=' + String(token).length, 'info', 'PLAY');
+    var code = 'error';
+    try { code = await playVerify(token); } catch (e) {
+      notifyDev('error', 'PLAY', playDetail('verify_threw', e));
+      logActivity('app_error', playDetail('verify_threw', e, true), 'error', 'PLAY');
+    }
+    try { await response.complete(code === 'ok' ? 'success' : 'fail'); } catch (e) { logActivity('app_warning', playDetail('sheet_complete_failed', e, true), 'warn', 'PLAY'); }
+    if (code !== 'ok') { playMsg(PLAY_MSG[code] || PLAY_MSG.general); return; }
     logActivity('play_purchase_ok', 'sku=' + sku, 'info', 'PLAY');
     await loadSubscriptionTier();
     renderPremiumSettingsSection();
@@ -35595,13 +35648,14 @@
   async function openPlayPaywall() {
     if (!playCanBuy() || !currentUser) return;
     var items, why = '';
-    try { items = await (await playService()).getDetails(PLAY_IDS); } catch (e) { items = []; why = playWhy(e); notifyDev('error', 'PLAY', playDetail('get_details_threw', e)); logActivity('app_error', playDetail('get_details_threw', e), 'error', 'PLAY'); }
+    try { items = await (await playService()).getDetails(PLAY_IDS); } catch (e) { items = []; why = playWhy(e); notifyDev('error', 'PLAY', playDetail('get_details_threw', e)); logActivity('app_error', playDetail('get_details_threw', e, true), 'error', 'PLAY'); }
     if (!items.length) {
       if (!why) playLog('no_plans', 'getDetails(' + PLAY_IDS.join(',') + ') returned an empty list');
-      playMsg('Sorry, Premium cannot be bought right now. Please try again later.');
+      playMsg(PLAY_MSG.plans);
       return;
     }
     items.sort(function (a, b) { return PLAY_IDS.indexOf(a.itemId) - PLAY_IDS.indexOf(b.itemId); });
+    logActivity('play_paywall_opened', items.map(function (d) { return d.itemId + '=' + d.price.value + ' ' + d.price.currency; }).join(', '), 'info', 'PLAY');
     var old = document.getElementById('playPaywall'); if (old) old.remove();
     var ov = document.createElement('div');
     ov.id = 'playPaywall';
@@ -35620,11 +35674,34 @@
       var b = e.target.closest('button'); if (e.target === ov || (b && b.dataset.playClose)) { ov.remove(); return; }
       if (!b) return;
       if (b.dataset.playSku) playBuy(b.dataset.playSku);
-      if (b.dataset.playRestore) { if (await playRestore()) { ov.remove(); toast('Premium restored \u2713'); } else toast('No active purchase found.'); }
+      if (b.dataset.playRestore) { var rr = await playRestore(true); if (rr === 'ok') { ov.remove(); toast('Premium restored \u2713'); } else if (rr === 'none') toast('No active purchase found on this Google account.'); else playMsg(PLAY_MSG[rr] || PLAY_MSG.general); }
     });
     document.body.appendChild(ov);
   }
   document.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('[data-action="play-paywall"]')) openPlayPaywall(); });
+
+  
+  
+  function playReportOpen() {
+    try {
+      if (!isAndroidApp()) return;
+      var today = new Date().toISOString().substring(0, 10), first = false, lastDay = '';
+      try { first = !localStorage.getItem('lt_play_app_seen'); lastDay = localStorage.getItem('lt_play_app_day') || ''; } catch (e) { logActivity('app_warning', 'play open: storage not readable ' + (e && e.message), 'warn', 'PLAY'); }
+      var info = 'digitalGoods=' + ('getDigitalGoodsService' in window) + ' | paymentRequest=' + ('PaymentRequest' in window) +
+        ' | standalone=' + !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches) +
+        ' | referrer=' + (/^android-app:\/\/app\.lifetold/i.test(document.referrer || '') ? 'play-app' : (document.referrer ? 'other' : 'none')) +
+        ' | signedIn=' + !!currentUser + ' | lang=' + (navigator.language || '?') + ' | screen=' + screen.width + 'x' + screen.height;
+      if (first) {
+        notifyDev('info', 'PLAY', 'Android app opened for the first time on this device | ' + info);
+        logActivity('play_app_first_open', info, 'info', 'PLAY');
+        try { localStorage.setItem('lt_play_app_seen', today); localStorage.setItem('lt_play_app_day', today); } catch (e) { logActivity('app_warning', 'play open: storage not writable ' + (e && e.message), 'warn', 'PLAY'); }
+      } else if (lastDay !== today) {
+        logActivity('play_app_open', info, 'info', 'PLAY');
+        try { localStorage.setItem('lt_play_app_day', today); } catch (e) { logActivity('app_warning', 'play open: storage not writable ' + (e && e.message), 'warn', 'PLAY'); }
+      }
+    } catch (e) { notifyDev('warn', 'PLAY', 'open report failed: ' + (e && e.message)); }
+  }
+  setTimeout(playReportOpen, 6000);
 
   
   function renderPremiumSettingsSection() {
