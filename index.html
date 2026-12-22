@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.487">
+  <meta name="lifetold-version" content="v7.488">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -5610,7 +5610,7 @@
   
   
   
-  const APP_VERSION = 'v7.487';
+  const APP_VERSION = 'v7.488';
   
   
   
@@ -5630,6 +5630,66 @@
     } catch (e) { return false; }
   }
   try { if (isAndroidApp()) document.documentElement.classList.add('android-app'); } catch (e) {}
+  
+  
+  
+  
+  
+  
+  
+  try {
+    var _ltShell = new URLSearchParams(location.search).get('shell');
+    if (_ltShell && /^\d{1,3}$/.test(_ltShell)) sessionStorage.setItem('lt_app_shell', _ltShell);
+  } catch (e) {}
+  var REVIEW_AFTER_MEMORIES = 3;
+  var _reviewArmed = false;
+  function _reviewShellOk() {
+    try { return Number(sessionStorage.getItem('lt_app_shell') || 0) >= 2; } catch (e) { return false; }
+  }
+  function _reviewKey() { return 'lt_review_asked_' + ((typeof currentUser !== 'undefined' && currentUser && currentUser.id) || 'x'); }
+  function _reviewMemCount() {
+    try {
+      if (typeof entries === 'undefined' || !Array.isArray(entries)) return 0;
+      return entries.filter(function(e) { return e && !(e.category || '').startsWith('_profile') && !e.parent_id; }).length;
+    } catch (e) { return 0; }
+  }
+  function _reviewOpen(how, n) {
+    try { localStorage.setItem(_reviewKey(), String(Date.now())); } catch (e) {}
+    try {
+      logActivity('review_card_asked', { how: how, memories: n }, 'info', 'PLAY');
+      window.location.href = 'lifetold://review';
+    } catch (e) {
+      logActivity('review_card_failed', { how: how, err: String(e && e.message || e) }, 'warn', 'PLAY');
+    }
+  }
+  function reviewAfterSave() {
+    try {
+      if (_reviewArmed || !isAndroidApp() || !_reviewShellOk()) return;
+      if (typeof currentUser === 'undefined' || !currentUser) return;
+      var asked = null; try { asked = localStorage.getItem(_reviewKey()); } catch (e) {}
+      if (asked) return;
+      var n = _reviewMemCount();
+      if (n < REVIEW_AFTER_MEMORIES) return;
+      _reviewArmed = true;
+      
+      setTimeout(function() {
+        try {
+          if (document.visibilityState !== 'visible') { _reviewArmed = false; return; }
+          var ua = navigator.userActivation;
+          if (ua && ua.isActive) { _reviewOpen('save', n); return; }
+          var until = Date.now() + 10 * 60 * 1000;
+          var onTap = function(ev) {
+            var t = ev && ev.target;
+            if (t && t.closest && t.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return;
+            document.removeEventListener('pointerup', onTap, true);
+            if (Date.now() > until) { _reviewArmed = false; return; }
+            _reviewOpen('next_tap', n);
+          };
+          document.addEventListener('pointerup', onTap, true);
+        } catch (e) { _reviewArmed = false; logActivity('review_card_failed', { how: 'arm', err: String(e && e.message || e) }, 'warn', 'PLAY'); }
+      }, 2500);
+    } catch (e) { logActivity('review_card_failed', { how: 'check', err: String(e && e.message || e) }, 'warn', 'PLAY'); }
+  }
   (function() {
     var y = document.getElementById('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
     var c = document.getElementById('landingContact');
@@ -12128,6 +12188,7 @@
     featTrackSave();
     featCheckNudge();
     checkMilestones(); 
+    reviewAfterSave(); 
     
     
     
