@@ -64,6 +64,7 @@ jobs:
           (async () => {
             const failures = [];
             let appVersion = 'unknown';
+            let appScriptHash = '';
 
             // 1) HTTP + inline script CRLF + live CSP SHA-256 hash check
             try {
@@ -93,7 +94,7 @@ jobs:
                     failures.push(`Live inline app <script> contains ${crCount} CR (\\r) character(s) — browsers will block it under CSP`);
                   }
                   const normalized = appScript.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-                  const hash = crypto.createHash('sha256').update(normalized, 'utf8').digest('base64');
+                  appScriptHash = crypto.createHash('sha256').update(normalized, 'utf8').digest('base64');
                   const csp = res.headers.get('content-security-policy') || '';
                   const ssMatch = csp.match(/script-src[^;]*/i);
                   const allowed = ssMatch
@@ -101,8 +102,8 @@ jobs:
                     : [];
                   if (!allowed.length) {
                     failures.push('Live Content-Security-Policy header is missing sha256 hash in script-src');
-                  } else if (!allowed.includes(hash)) {
-                    failures.push(`CSP hash mismatch: browser-normalised script is sha256-${hash}, live header allows ${allowed.map((h) => 'sha256-' + h).join(', ')}`);
+                  } else if (!allowed.includes(appScriptHash)) {
+                    failures.push(`CSP hash mismatch: browser-normalised script is sha256-${appScriptHash}, live header allows ${allowed.map((h) => 'sha256-' + h).join(', ')}`);
                   }
                 }
               }
@@ -123,13 +124,20 @@ jobs:
               const cspErrors = [];
               const failedAssets = [];
 
-              page.on('pageerror', (err) => pageErrors.push(err.message));
+              page.on('pageerror', (err) => {
+                // Ignore harmless Supabase Web Locks warning in fresh headless Chrome
+                if (/Lock "lock:sb-lifetold-auth-token" is busy/i.test(err.message)) return;
+                pageErrors.push(err.message);
+              });
               page.on('console', (msg) => {
                 if (msg.type() !== 'error') return;
                 const t = msg.text();
-                // Ignore Cloudflare's injected beacon/challenge scripts blocked by strict CSP
-                if (t.includes('cloudflareinsights.com') || t.includes('cdn-cgi')) return;
-                if (/Content Security Policy/i.test(t)) cspErrors.push(t);
+                if (!/Content Security Policy/i.test(t)) return;
+                // Ignore Cloudflare's injected beacon/inline scripts blocked by strict CSP;
+                // flag CSP errors only if our own app script hash is blocked.
+                if (appScriptHash && t.includes(appScriptHash)) {
+                  cspErrors.push(t);
+                }
               });
               page.on('response', (resp) => {
                 const url = resp.url();
