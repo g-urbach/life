@@ -28,17 +28,25 @@
 //     Before, a stalled connection made the app wait on the network indefinitely instead of falling back.
 //     (A slightly older cached shell is fine: the app's own version check offers a reload.)
 //  CACHE_NAME bumped to v7 so activate() deletes the old cache, including any ?code= entries.
+//
+// LANDING-SPLIT-01 (2026-12-23): the app moved to /app/ and the site root / is now a small landing page.
+//  1. SHELL_URL is /app/: offline, a page with no cached copy opens the app (it works at any address on this site).
+//  2. Install also keeps the landing page and its scripts, so the installed app (start address /) opens offline too:
+//     / comes from the cache, /lt-go.js sends a signed-in person on to /app/, which comes from the cache.
+//  3. CACHE_NAME bumped to v8 so activate() deletes v7, whose copy of / is the whole old app.
 
-const CACHE_NAME     = 'lifetold-v7';
-const SHELL_URL      = '/';
+const CACHE_NAME     = 'lifetold-v8';
+const SHELL_URL      = '/app/';
+const PRECACHE       = [SHELL_URL, '/', '/lt-go.js', '/lt-signin.js', '/landing.js'];   // LANDING-SPLIT-01
 const NET_TIMEOUT_MS = 4000;
 
-// Install — cache the app shell
+// Install — cache the app shell and the landing page
 self.addEventListener('install', function(event) {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then(function(cache) {
-      return cache.add(SHELL_URL).catch(function() { /* non-fatal */ });
+      // One at a time and each non-fatal, so a file that is missing (for example before the first split deploy) does not stop the rest
+      return Promise.all(PRECACHE.map(function(u) { return cache.add(u).catch(function() { /* non-fatal */ }); }));
     })
   );
 });
