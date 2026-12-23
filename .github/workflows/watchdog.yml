@@ -1,0 +1,184 @@
+name: LifeTold Prod Watchdog
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+    inputs:
+      send_test_alert:
+        description: 'Send a test Telegram message even when checks pass'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: lifetold-prod-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Install playwright-core (uses preinstalled Chrome)
+        run: npm install --no-save playwright-core
+
+      - name: Check live lifetold.app (HTTP + CSP/CRLF + headless Chrome render)
+        env:
+          TARGET_URL: https://lifetold.app/
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SEND_TEST_ALERT: ${{ inputs.send_test_alert || 'false' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node <<'EOF'
+          const crypto = require('crypto');
+          const { chromium } = require('playwright-core');
+
+          const TARGET_URL = process.env.TARGET_URL || 'https://lifetold.app/';
+          const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
+          const CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
+          const SEND_TEST = String(process.env.SEND_TEST_ALERT).toLowerCase() === 'true';
+          const RUN_URL = process.env.RUN_URL || '';
+
+          async function sendTelegram(text) {
+            if (!BOT_TOKEN || !CHAT_ID) {
+              console.error('Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID secret — cannot send Telegram alert.');
+              return;
+            }
+            const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                chat_id: CHAT_ID,
+                text,
+                disable_web_page_preview: true,
+              }),
+            });
+            if (!res.ok) {
+              const body = await res.text();
+              console.error(`Telegram API returned ${res.status}: ${body}`);
+            }
+          }
+
+          (async () => {
+            const failures = [];
+            let appVersion = 'unknown';
+
+            // 1) HTTP + inline script CRLF + live CSP SHA-256 hash check
+            try {
+              const res = await fetch(TARGET_URL, {
+                cache: 'no-store',
+                headers: {
+                  'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+                },
+              });
+              if (res.status !== 200) {
+                failures.push(`HTTP ${res.status} from ${TARGET_URL}`);
+              } else {
+                const html = await res.text();
+                const verMatch = html.match(/APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
+                if (verMatch) appVersion = verMatch[1];
+
+                const scripts = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)]
+                  .filter((m) => !/\bsrc\s*=/i.test(m[1]))
+                  .map((m) => m[2]);
+                const appScript = scripts.sort((a, b) => b.length - a.length)[0] || '';
+
+                if (appScript.length < 1000) {
+                  failures.push('Live HTML is missing the main inline app <script> block');
+                } else {
+                  const crCount = (appScript.match(/\r/g) || []).length;
+                  if (crCount > 0) {
+                    failures.push(`Live inline app <script> contains ${crCount} CR (\\r) character(s) — browsers will block it under CSP`);
+                  }
+                  const normalized = appScript.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+                  const hash = crypto.createHash('sha256').update(normalized, 'utf8').digest('base64');
+                  const csp = res.headers.get('content-security-policy') || '';
+                  const ssMatch = csp.match(/script-src[^;]*/i);
+                  const allowed = ssMatch
+                    ? [...ssMatch[0].matchAll(/'sha256-([^']+)'/g)].map((m) => m[1])
+                    : [];
+                  if (!allowed.length) {
+                    failures.push('Live Content-Security-Policy header is missing sha256 hash in script-src');
+                  } else if (!allowed.includes(hash)) {
+                    failures.push(`CSP hash mismatch: browser-normalised script is sha256-${hash}, live header allows ${allowed.map((h) => 'sha256-' + h).join(', ')}`);
+                  }
+                }
+              }
+            } catch (err) {
+              failures.push(`HTTP/CSP check threw: ${err.message}`);
+            }
+
+            // 2) Real headless Chrome render check (catches runtime JS crashes & white screens)
+            let browser;
+            try {
+              browser = await chromium.launch({
+                executablePath: '/usr/bin/google-chrome',
+                headless: true,
+                args: ['--no-sandbox', '--disable-setuid-sandbox'],
+              });
+              const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+              const pageErrors = [];
+              const cspErrors = [];
+              const failedAssets = [];
+
+              page.on('pageerror', (err) => pageErrors.push(err.message));
+              page.on('console', (msg) => {
+                if (msg.type() !== 'error') return;
+                const t = msg.text();
+                // Ignore Cloudflare's injected beacon/challenge scripts blocked by strict CSP
+                if (t.includes('cloudflareinsights.com') || t.includes('cdn-cgi')) return;
+                if (/Content Security Policy/i.test(t)) cspErrors.push(t);
+              });
+              page.on('response', (resp) => {
+                const url = resp.url();
+                if (url.startsWith('https://lifetold.app/') && resp.status() >= 400) {
+                  failedAssets.push(`${resp.status()} ${url}`);
+                }
+              });
+
+              await page.goto(TARGET_URL, { waitUntil: 'networkidle', timeout: 25000 });
+              await page.waitForTimeout(1500);
+
+              const visibleText = await page.evaluate(() => (document.body?.innerText || '').trim());
+              if (visibleText.length < 100) {
+                failures.push(`Blank/white screen detected: only ${visibleText.length} chars of visible text rendered`);
+              }
+              if (pageErrors.length) {
+                failures.push(`Uncaught JS error(s): ${pageErrors.slice(0, 3).join(' | ')}`);
+              }
+              if (cspErrors.length) {
+                failures.push(`App CSP error(s): ${cspErrors.slice(0, 2).join(' | ')}`);
+              }
+              if (failedAssets.length) {
+                failures.push(`Failed first-party asset(s): ${failedAssets.slice(0, 3).join(', ')}`);
+              }
+            } catch (err) {
+              failures.push(`Headless Chrome check threw: ${err.message}`);
+            } finally {
+              if (browser) await browser.close();
+            }
+
+            const nowMelb = new Date().toLocaleString('en-AU', { timeZone: 'Australia/Melbourne' });
+
+            if (failures.length) {
+              const msg = [
+                `🚨 LifeTold Prod Watchdog FAILED (${appVersion})`,
+                `Time: ${nowMelb} (Melbourne)`,
+                '',
+                ...failures.map((f) => `• ${f}`),
+                '',
+                RUN_URL ? `Run: ${RUN_URL}` : '',
+              ].filter(Boolean).join('\n');
+              console.error(msg);
+              await sendTelegram(msg);
+              process.exit(1);
+            } else {
+              console.log(`✅ LifeTold Prod Watchdog OK (${appVersion}) at ${nowMelb} (Melbourne)`);
+              if (SEND_TEST) {
+                await sendTelegram(`✅ LifeTold Prod Watchdog TEST OK (${appVersion}) — ${nowMelb} (Melbourne)\n${RUN_URL}`);
+              }
+            }
+          })();
+          EOF
