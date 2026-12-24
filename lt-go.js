@@ -10,7 +10,9 @@
      - anyone with a saved LifeTold sign-in on this device (the same test the app uses).
    In-page links of the landing page (#lt-plans, #lt-faq-share) and marketing tags (utm_*, gclid, fbclid, ...) stay here.
    It also sets the saved light or dark theme before the page paints. External file on purpose: the site CSP allows
-   script files from the site ('self') but no inline script. The deployer checks these rules (LANDING-SPLIT-01). */
+   script files from the site ('self') but no inline script. The deployer checks these rules (LANDING-SPLIT-01).
+   START-SCREEN-01 (2026-12-24): while it forwards, the landing page shows the Gethro start screen (#ltStart), and lt_go_t in
+   sessionStorage keeps this page's start time for the app's app_start_timing row. */
 (function () {
   'use strict';
   var d = document.documentElement;
@@ -50,7 +52,9 @@
       } catch (e) { /* no storage: stay on the landing page */ }
     }
     if (go) {
-      d.className += ' lt-go';   // the landing page CSS hides the page while the app loads, so it never flashes
+      d.className += ' lt-go';   // the landing page CSS hides the page while the app loads (only the start screen shows), so it never flashes
+      // START-SCREEN-01: when this page started, so the app's app_start_timing row can count the hop too.
+      try { sessionStorage.setItem('lt_go_t', String(Math.round(performance.timeOrigin || Date.now()))); } catch (e) { /* no storage: the app counts from its own start */ }
       l.replace('/app/' + q + h);
     }
   } catch (e) { /* any problem: show the landing page, whose buttons still work */ }
