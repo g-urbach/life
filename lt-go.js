@@ -1,7 +1,10 @@
-/* lt-go.js - LANDING-SPLIT-01 (2026-12-23). Loaded first, and not deferred, in the head of the small landing page at /.
-   The app itself lives at /app/. Before anything shows, this sends a visit that belongs in the app straight on to
-   /app/ with the same query and hash (location.replace, so the back button skips the landing page):
-     - any query parameter that is not a marketing tag: ?share=, ?gift=, ?code= (the older sign-in return),
+/* lt-go.js - LANDING-SPLIT-01 (2026-12-23), SIGNIN-ONE-01 (2026-12-24). Loaded first, and not deferred, in the head of the small
+   landing page at /. SIGNIN-ONE-01: a visit on www.lifetold.app goes to https://lifetold.app first, with the same path, query and
+   hash (Google sign-in is registered for lifetold.app only; the app does the same hop for /app/ on www, from the same HOST_MOVES list,
+   and the deployer checks that the two lists match). The app itself lives at /app/. Before anything shows, this sends a visit
+   that belongs in the app straight on to /app/ with the same query and hash (location.replace, so the back button skips the
+   landing page):
+     - any query parameter that is not a marketing tag: ?share=, ?gift=, ?code= (a leftover of the retired older sign-in),
        ?page=delete-account, ?share_import=, ?source=twa (the Android app), and any future one;
      - a hash from a sign-in: #id_token=... or #error=... (the Google return), #access_token=..., #state=...;
      - anyone with a saved LifeTold sign-in on this device (the same test the app uses).
@@ -11,6 +14,16 @@
 (function () {
   'use strict';
   var d = document.documentElement;
+  var HOST_MOVES = { 'www.lifetold.app': 'https://lifetold.app' };
+  try {
+    var mv = HOST_MOVES[window.location.hostname];
+    if (mv) {
+      d.className += ' lt-go';   // hidden while the browser moves to the main address
+      window.location.replace(mv + (window.location.pathname || '/') + (window.location.search || '') + (window.location.hash || ''));
+      window.LT_GO = true;
+      return;
+    }
+  } catch (e) { /* carry on: the page still works on this address, except Google sign-in, which says so */ }
   try { d.setAttribute('data-theme', localStorage.getItem('life_theme') || 'light'); } catch (e) { d.setAttribute('data-theme', 'light'); }
   var go = false;
   try {
