@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="lifetold-version" content="v7.493">
+  <meta name="lifetold-version" content="v7.494">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -5922,7 +5922,16 @@
   
   
   
-  const APP_VERSION = 'v7.493';
+  const APP_VERSION = 'v7.494';
+  
+  
+  
+  const HOST_MOVES = { 'www.lifetold.app': 'https://lifetold.app' };
+  if (HOST_MOVES[location.hostname]) {
+    try { document.documentElement.style.visibility = 'hidden'; } catch (e) {}
+    location.replace(HOST_MOVES[location.hostname] + location.pathname + location.search + location.hash);
+    throw new Error('SIGNIN-ONE-01: this address moves to ' + HOST_MOVES[location.hostname]);
+  }
   
   
   
@@ -6064,7 +6073,7 @@
       SUPABASE_ANON: 'sb_publishable_r9dS2qSUTedOEoJYnaAM8A_M5HIgSXk',
       GOOGLE_WEB_CLIENT_ID: '439084237235-f2jnk9psnlcjscfnp50i1nb429gktgqi.apps.googleusercontent.com',   
     },
-    'www.lifetold.app': {
+    'www.lifetold.app': {   
       label: 'PROD',
       SUPABASE_URL:  'https://lifetold.supabase.co',
       SUPABASE_PROJECT_REF: 'lsnbfsxlmqokbxnforpv',
@@ -6241,6 +6250,17 @@
     e.textContent = msg || ''; e.style.display = msg ? 'block' : 'none';
   }
   
+  
+  function _shareTakeSignInError() {
+    try {
+      var u = new URL(window.location.href), k = u.searchParams.get('signin_error');
+      if (!k) return '';
+      u.searchParams.delete('signin_error');
+      history.replaceState(null, '', u.pathname + (u.searchParams.toString() ? '?' + u.searchParams.toString() : '') + u.hash);
+      return _ltFinishMsg(String(k).replace(/[^a-z_]/gi, ''));
+    } catch (e) { try { logActivity('share_signin_error_read_failed', String((e && e.message) || e), 'warn', 'SHARE'); } catch (e2) {} return ''; }
+  }
+  
   function _shareCleanAuthUrl() {
     var failed = false;
     try {
@@ -6323,10 +6343,9 @@
     if (btn) { btn.disabled = true; btn.textContent = 'Opening Google…'; }
     var back = window.location.origin + window.location.pathname + '?share=' + encodeURIComponent(token);   
     var r = null;
-    try { r = await _ltOAuth('google', back); } catch (e) { r = { error: e, logged: true }; try { logActivity('share_signin_failed', 'thrown: ' + String((e && e.message) || e), 'warn', 'SHARE'); } catch (e2) {} }   
-    if (r && r.error) {
-      try { if (!r.logged) logActivity('share_signin_failed', String((r.error && r.error.message) || r.error), 'warn', 'SHARE'); } catch (e2) {}
-      _shareShowAuthErr('We could not open the Google sign in. Check your connection and try again. If it keeps happening, reload the page.');
+    try { r = await _ltGoogleSignIn(back, 'shared page'); } catch (e) { r = { error: { message: _ltSignInFailed('start_failed', 'thrown: ' + String((e && e.message) || e), 'shared page') } }; try { logActivity('share_signin_failed', 'thrown: ' + String((e && e.message) || e), 'warn', 'SHARE'); } catch (e2) {} }   
+    if (r && r.error) {   
+      _shareShowAuthErr(r.error.message);
       if (btn) { btn.disabled = false; btn.textContent = 'Sign in with Google'; }
     }
     
@@ -6363,6 +6382,8 @@
       var nd = _shareEl('shareNeedSignIn'); if (nd) nd.addEventListener('click', function(e) { if (e.target === nd) _shareNeedSignInClose(); });
       document.addEventListener('keydown', function(e) { if (e.key === 'Escape') _shareNeedSignInClose(); });
     }
+    var _old = _ltRetiredReturn('shared page');   
+    var _sErr = _shareTakeSignInError();
     try {
       sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON, {
         auth: { persistSession: true, autoRefreshToken: true, flowType: 'pkce', lock: _ltAuthLock }   
@@ -6373,7 +6394,9 @@
     sessionToken = (sess && sess.access_token) || null;
     var failed = _shareCleanAuthUrl();
     if (sess && sess.user) { try { _ltNoteSignUp(sess.user, 'shared page', false); } catch (e) { notifyDev('warn', 'AUTH', 'sign-up check failed on the shared page: ' + (e && e.message)); } }   
-    if (failed && !sess) _shareShowAuthErr('The Google sign in did not finish. Tap Sign in with Google to try again.');
+    if (!sess && _sErr) _shareShowAuthErr(_sErr);
+    else if (!sess && _old === 'old') _shareShowAuthErr(_ltRetiredMsg());
+    else if (failed && !sess) _shareShowAuthErr('The Google sign in did not finish. Tap Sign in with Google to try again.');
     try {
       sb.auth.onAuthStateChange(function(ev, s2) {
         
@@ -10254,19 +10277,17 @@
 
     
     
-    try { _ltHookSignInPageShow(); if (new URLSearchParams(window.location.search).get('code') && !_ltStripStaleCode()) _ltStartSignInWait('google_return'); } catch (e) {}   
+    try { _ltHookSignInPageShow(); } catch (e) { logActivity('signin_hook_failed', String((e && e.message) || e), 'warn', 'AUTH'); }
 
     
     var _diagPre = {};
     try {
-      var _dq = new URLSearchParams(window.location.search);
-      _diagPre.code = !!_dq.get('code');
-      _diagPre.verifier = Object.keys(localStorage).some(function(k) { return /code-verifier/.test(k); });
       _diagPre.keys = Object.keys(localStorage).filter(function(k) { return /^sb-/.test(k); }).length;
       var _dnav = (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || null;
       _diagPre.nav = _dnav ? _dnav.type : null;
     } catch (e) {}
-    _ltRestoreVerifier(_diagPre);   
+    
+    var _ltOld = _ltRetiredReturn('app');
 
     sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON, {
       
@@ -10311,7 +10332,7 @@
       var _ra = +localStorage.getItem('lt_auth_repair_at') || 0;
       
       
-      var _raBusy = false; try { _raBusy = !!_ltW().on || /[?&]code=/.test(window.location.search); } catch (e) {}
+      var _raBusy = false; try { _raBusy = !!_ltW().on; } catch (e) {}
       if (_ra && Date.now() - _ra < 120000 && !initSession) {
         if (_raBusy) { try { logActivity('auth_repair_notice_skipped', 'a sign-in was running or returning, so the reset notice was not shown', 'info', 'AUTH'); } catch (e) {} }
         else showAuthError('We reset sign-in on this device. Please tap Sign in with Google to continue.');
@@ -10319,25 +10340,7 @@
     } catch (e) {}
     
     
-    try {
-      var _oq = new URLSearchParams(window.location.search);
-      var _oh = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
-      var _oErr = _oq.get('error_description') || _oq.get('error') || _oh.get('error_description') || _oh.get('error');
-      var _oCode = _oq.get('code');
-      
-      
-      
-      if (_oErr || (_oCode && !initSession && !(_gsRes && _gsRes._timeout))) {
-        var _rfN = _ltAuthTrouble('google_return_failed', _oErr ? String(_oErr).slice(0, 160) : 'code present but no session (exchange failed)');
-        try { await _ltAuthDiag('google_return_failed', _gsRes, _diagPre); } catch (e) {}
-        _ltClearAuthStorage();
-        try { localStorage.removeItem('lt_pkce_backup'); } catch (e) {}
-        history.replaceState(null, '', window.location.pathname);
-        _ltEndSignInWait('failed');   
-        if (_rfN >= 2) _ltAutoRepairAuth('Google return failed twice');
-        else showAuthError('Sign-in did not complete. Please tap Sign in with Google to try again.');
-      }
-    } catch (e) {}
+    if (_ltOld === 'old' && !initSession) { try { showAuthError(_ltRetiredMsg()); } catch (e) { logActivity('retired_signin_msg_failed', String((e && e.message) || e), 'warn', 'AUTH'); } }
     if (initSession) {
       const expiresAt    = initSession.expires_at ?? 0;
       const secsLeft     = expiresAt - Math.floor(Date.now() / 1000);
@@ -10378,7 +10381,11 @@
       
       
     }
-    try { _ltLandingIntent(); } catch (e) { try { logActivity('landing_intent_failed', String((e && e.message) || e), 'warn', 'LANDING'); } catch (e2) {} }   
+    
+    _ltWhenSignInFile(function() {
+      try { _ltLandingIntent(); } catch (e) { try { logActivity('landing_intent_failed', String((e && e.message) || e), 'warn', 'LANDING'); } catch (e2) {} }
+      try { _ltFlushSignInNotes(); } catch (e) { try { logActivity('signin_notes_failed', String((e && e.message) || e), 'warn', 'AUTH'); } catch (e2) {} }
+    });
 
     var _lastFreshLoginLogged = null;
     function _logFreshLogin(_u2) {
@@ -10396,7 +10403,6 @@
 
     sb.auth.onAuthStateChange(async (event, session) => {
       dbg('AUTH','Event:', event, session ? session.user.email : 'no session');
-      if (session && (event === 'INITIAL_SESSION' || event === 'SIGNED_IN')) { try { _ltStripCodeParam(); } catch (e) {} }
       
       if (session && (event === 'INITIAL_SESSION' || event === 'SIGNED_IN')) { var _suU = session.user; setTimeout(function() { try { _ltNoteSignUp(_suU, 'app', false); } catch (e) { notifyDev('warn', 'AUTH', 'sign-up check failed: ' + (e && e.message)); } }, 0); }   
       
@@ -10488,8 +10494,8 @@
       if (event === 'INITIAL_SESSION' && !session && _ltSignInWaiting()) {
         _ltEndSignInWait('no_session');
         try { history.replaceState(null, '', window.location.pathname); } catch (e) {}
-        try { showAuthError('Sign-in did not complete. Please tap Sign in with Google to try again.'); } catch (e) {}
-        try { logActivity('signin_return_empty', 'library finished the return with no session', 'warn', 'AUTH'); } catch (e) {}
+        try { showAuthError('Google signed you in, but the sign-in was not saved on this device, so you are not signed in yet. Tap Sign in with Google to try again.'); } catch (e) {}
+        try { logActivity('signin_return_empty', 'library finished the start with no session after a Google sign-in [' + _ltAuthEnv() + ']', 'warn', 'AUTH'); notifyDev('warn', 'AUTH', 'Sign-in finished with no session after a Google sign-in (' + _ltAuthEnv() + ')'); } catch (e) {}
       }
       updateAuthUI();
       if (currentUser) {
@@ -10563,7 +10569,6 @@
     const on = !!currentUser;
     if (on) {
       _ltEndSignInWait('signed_in');   
-      try { localStorage.removeItem('lt_pkce_backup'); } catch (e) {}   
       document.getElementById('landingScreen').style.display = 'none';
       document.getElementById('appShell').style.display = 'block';
       document.getElementById('userStatus').textContent = '✓ ' + currentUser.email;
@@ -10656,7 +10661,7 @@
   
   async function _ltAuthDiag(kind, gsRes, pre) {
     var d = { kind: kind };
-    try { d.code = !!(pre && pre.code); d.verifier = pre ? pre.verifier : null; d.keys = pre ? pre.keys : null; d.nav = pre ? pre.nav : null; } catch (e) {}
+    try { d.keys = pre ? pre.keys : null; d.nav = pre ? pre.nav : null; } catch (e) {}   
     try {
       d.timeout = !!(gsRes && gsRes._timeout);
       d.gsErr = (gsRes && gsRes.error) ? String(gsRes.error.message || gsRes.error).slice(0, 120) : null;
@@ -10804,42 +10809,6 @@
   
   
   
-  
-  function _ltBackupVerifier() {
-    try {
-      var k = Object.keys(localStorage).filter(function(x) { return /^sb-.+-auth-token-code-verifier$/.test(x); })[0];
-      if (k) localStorage.setItem('lt_pkce_backup', JSON.stringify({ k: k, v: localStorage.getItem(k), t: Date.now() }));
-    } catch (e) {}
-  }
-  function _ltRestoreVerifier(pre) {   
-    try {
-      if (!pre || !pre.code || pre.verifier) return;
-      var bk = null; try { bk = JSON.parse(localStorage.getItem('lt_pkce_backup') || 'null'); } catch (e) {}
-      var age = bk && bk.t ? Math.round((Date.now() - bk.t) / 1000) : null;
-      if (bk && bk.k && bk.v && age != null && age < 600 && /^sb-.+-auth-token-code-verifier$/.test(bk.k)) {
-        localStorage.setItem(bk.k, bk.v);
-        pre.verifier = 'restored';
-        logActivity('auth_verifier_restored', 'the sign-in key was missing on the return from Google; put back the copy saved ' + age + 's earlier', 'warn', 'AUTH');
-      } else {
-        logActivity('auth_verifier_missing', bk ? ('no usable copy (saved ' + age + 's earlier)') : 'no copy was saved (this browser did not start the sign-in, or the copy was removed)', 'warn', 'AUTH');
-      }
-    } catch (e) {}
-  }
-  
-  
-  
-  
-  
-  function _ltStripCodeParam() {
-    try {
-      var u = new URL(window.location.href);
-      if (!u.searchParams.has('code')) return false;
-      u.searchParams.delete('code');
-      var qs = u.searchParams.toString();
-      history.replaceState(history.state, '', u.pathname + (qs ? '?' + qs : '') + u.hash);
-      return true;
-    } catch (e) { return false; }
-  }
   function _ltHasSavedSession() {
     try {
       return Object.keys(localStorage).some(function(k) {
@@ -10849,39 +10818,93 @@
       });
     } catch (e) { return false; }
   }
-  function _ltStripStaleCode() {   
+  
+  
+  
+  
+  
+  function _ltRetiredReturn(where) {
+    [localStorage, sessionStorage].forEach(function(st) {
+      try { Object.keys(st).forEach(function(k) { if (/^sb-.+-auth-token-code-verifier$/.test(k) || k === 'lt_pkce_backup' || k === 'lt_gis_off_until') st.removeItem(k); }); } catch (e) {}
+    });
     try {
-      if (!new URLSearchParams(window.location.search).get('code')) return false;
-      if (Object.keys(localStorage).some(function(k) { return /code-verifier/.test(k); })) return false;
-      var bk = null; try { bk = JSON.parse(localStorage.getItem('lt_pkce_backup') || 'null'); } catch (e) {}
-      var age = bk && bk.t ? (Date.now() - bk.t) / 1000 : null;
-      if (bk && bk.k && bk.v && age != null && age < 600) return false;   
-      if (!_ltHasSavedSession()) return false;                            
-      if (!_ltStripCodeParam()) return false;
-      try { logActivity('stale_code_stripped', 'page opened with an old ?code= and a saved session; code removed from the address, nothing to exchange', 'info', 'AUTH'); } catch (e) {}
-      return true;
-    } catch (e) { return false; }
-  }
-  
-  
-  
-  
-  
-  
-  function _ltGisOffReason() {
-    if (!window.LTSignIn) {
-      if (GOOGLE_WEB_CLIENT_ID && !window._ltGisNoFileTold) {
-        window._ltGisNoFileTold = true;
-        try { notifyDev('warn', 'AUTH', 'Google sign-in (new way): /lt-signin.js did not load, so this device used the older sign-in (' + _ltAuthEnv() + ').'); } catch (e) {}
+      var u = new URL(window.location.href), p = u.searchParams;
+      var h = new URLSearchParams((u.hash || '').replace(/^#/, ''));
+      var code = p.has('code');
+      var err = p.get('error_description') || p.get('error') || p.get('error_code') || (h.get('state') ? null : (h.get('error_description') || h.get('error') || h.get('error_code')));
+      if (!code && !err) return '';
+      ['code', 'error', 'error_code', 'error_description'].forEach(function(k) { p.delete(k); });
+      var hash = (h.get('error') || h.get('error_code') || h.get('error_description')) ? '' : u.hash;
+      var qs = p.toString();
+      history.replaceState(history.state, '', u.pathname + (qs ? '?' + qs : '') + hash);
+      var what = (code ? '?code=' : '') + (err ? (code ? ' and ' : '') + 'error ' + String(err).replace(/[^\w .:-]/g, '').slice(0, 120) : '');
+      if (_ltHasSavedSession()) {
+        try { logActivity('retired_signin_leftover', where + ': ' + what + ' removed from the address; a saved sign-in exists, so nothing else to do', 'info', 'AUTH'); } catch (e) {}
+        return 'stale';
       }
-      return 'the shared sign-in file /lt-signin.js did not load';
+      try { logActivity('retired_signin_return', where + ': ' + what + ' from the retired older Google sign-in and no saved sign-in; asked to sign in again [' + _ltAuthEnv() + ']', 'warn', 'AUTH'); } catch (e) {}
+      try { notifyDev('warn', 'AUTH', 'A return from the retired older Google sign-in (' + where + ', ' + _ltAuthEnv() + '): ' + what + '. The person was asked to sign in again.'); } catch (e) {}
+      return 'old';
+    } catch (e) {
+      try { logActivity('retired_signin_check_failed', where + ': ' + String((e && e.message) || e), 'warn', 'AUTH'); } catch (e2) {}
+      return '';
     }
-    return LTSignIn.offReason(GOOGLE_WEB_CLIENT_ID);
   }
-  function _ltGisTurnOff(reason) {
-    try { localStorage.setItem('lt_gis_off_until', String(Date.now() + 24 * 3600 * 1000)); } catch (e) { logActivity('gis_turn_off_failed', String((e && e.message) || e), 'warn', 'AUTH'); }
-    try { logActivity('gis_turned_off', reason + '; this device uses the older Google sign-in for 24 h', 'warn', 'AUTH'); } catch (e) {}
+  function _ltRetiredMsg() {
+    return 'That sign-in was started before LifeTold updated its Google sign-in, so it could not be finished. Tap Sign in with Google to sign in again.';
   }
+  
+  
+  
+  
+  
+  
+  
+  function _ltWhenSignInFile(cb) {
+    if (window.LTSignIn || document.readyState !== 'loading') { cb(); return; }
+    document.addEventListener('DOMContentLoaded', function() { cb(); }, { once: true });
+  }
+  
+  
+  function _ltSignInMsg(code) {
+    try { if (window.LTSignIn && LTSignIn.message) return LTSignIn.message(code); } catch (e) { logActivity('signin_msg_failed', String((e && e.message) || e), 'warn', 'AUTH'); }
+    if (code === 'abandoned') return 'You came back from Google before the sign-in finished, so you are not signed in. Tap Sign in with Google to try again.';
+    if (code === 'file_missing') return 'Part of the sign-in did not load (a network problem or a browser extension can block it). Reload the page and tap Sign in with Google again.';
+    return 'Google sign-in could not start on this device. Reload the page and try again. If it keeps happening, email hello@lifetold.app.';
+  }
+  
+  
+  function _ltSignInFailed(code, detail, where) {
+    var lvl = ({ no_client_id: 'error', no_crypto: 'warn', no_storage: 'warn', offline: 'info', file_missing: 'warn', start_failed: 'error' })[code];
+    if (!lvl) { detail = 'unknown code ' + String(code).replace(/[^a-z_]/gi, '').slice(0, 30) + (detail ? '; ' + detail : ''); code = 'start_failed'; lvl = 'error'; }
+    var line = code + ' (' + (where || 'app') + ', ' + location.hostname + ', ' + _ltAuthEnv() + ')' + (detail ? ': ' + String(detail).slice(0, 200) : '');
+    try { logActivity('gis_cannot_start', line, lvl, 'AUTH'); } catch (e) {}
+    if (lvl !== 'info') { try { notifyDev(lvl, 'AUTH', 'Google sign-in could not start: ' + line); } catch (e) {} }
+    return _ltSignInMsg(code);
+  }
+  
+  
+  async function _ltGoogleSignIn(back, where) {
+    where = where || (back ? 'shared page' : 'app');
+    if (!window.LTSignIn && document.readyState === 'loading') await new Promise(function(r) { _ltWhenSignInFile(r); });
+    if (!window.LTSignIn) return { error: { code: 'file_missing', message: _ltSignInFailed('file_missing', '/lt-signin.js did not load', where) } };
+    var st = null;
+    try { st = await LTSignIn.start(GOOGLE_WEB_CLIENT_ID, back); }
+    catch (e) { return { error: { code: 'start_failed', message: _ltSignInFailed('start_failed', String((e && e.message) || e), where) } }; }
+    if (!st || !st.url) {
+      var c = (st && st.skip) || 'start_failed';
+      return { error: { code: c, message: _ltSignInFailed(c, (st && st.why) || 'no Google address came back', where) } };
+    }
+    if (!window._ltGisHooked) {
+      window._ltGisHooked = true;
+      window.addEventListener('pageshow', function(ev) { if (ev && ev.persisted) _ltGisCheckAbandoned('back'); });
+    }
+    try { logActivity('gis_start', where, 'info', 'AUTH'); } catch (e) {}
+    window.location.assign(st.url);
+    return { started: true };
+  }
+  
+  
   function _ltGisCheckAbandoned(where) {
     var p = null;
     try { p = JSON.parse(localStorage.getItem('lt_gis_pending') || 'null'); } catch (e) { p = null; }
@@ -10890,15 +10913,19 @@
     if (age < 3000) return;   
     try { localStorage.removeItem('lt_gis_pending'); } catch (e) {}
     if (age > 900000) return;   
+    _ltGisAbandonedSeen(where + ': back on the page without an answer from Google after ' + Math.round(age / 1000) + 's (back button, or a Google error page)');
+    try { showAuthError(_ltSignInMsg('abandoned')); } catch (e) { logActivity('signin_msg_failed', String((e && e.message) || e), 'warn', 'AUTH'); }
+  }
+  function _ltGisAbandonedSeen(what) {
     var list = [];
     try { list = JSON.parse(localStorage.getItem('lt_gis_abandoned') || '[]').filter(function(t) { return Date.now() - t < 600000; }); } catch (e) { list = []; }
     list.push(Date.now());
     try { localStorage.setItem('lt_gis_abandoned', JSON.stringify(list.slice(-5))); } catch (e) {}
-    try { logActivity('gis_abandoned', where + ': back on the page without an answer from Google after ' + Math.round(age / 1000) + 's (back button, or a Google error page); ' + list.length + ' in 10 min', 'info', 'AUTH'); } catch (e) {}
-    if (list.length >= 2) {
+    var twice = list.length >= 2;
+    try { logActivity('gis_abandoned', what + '; ' + list.length + ' in 10 min [' + _ltAuthEnv() + ']', twice ? 'warn' : 'info', 'AUTH'); } catch (e) {}
+    if (twice) {
       try { localStorage.removeItem('lt_gis_abandoned'); } catch (e) {}
-      _ltGisTurnOff('two returns without an answer from Google in 10 min');
-      try { notifyDev('warn', 'AUTH', 'Google sign-in (new way): two returns without an answer from Google on one device in 10 min (' + _ltAuthEnv() + '). That device now uses the older sign-in for 24 h. If this repeats on many devices, check the Authorized redirect URIs on the Google web client.'); } catch (e) {}
+      try { notifyDev('warn', 'AUTH', 'Google sign-in: two returns without an answer from Google on one device in 10 min (' + _ltAuthEnv() + '). Nothing is turned off. If many devices do this, the redirect addresses on the Google web client may be wrong.'); } catch (e) {}
     }
   }
   
@@ -10906,87 +10933,99 @@
   
   function _ltLandingIntent() {
     var p = new URLSearchParams(window.location.search);
-    var si = p.get('signin'), og = p.get('open');
-    if (!si && !og) return;
-    p.delete('signin'); p.delete('open');
+    var se = p.get('signin_error'), si = p.get('signin'), og = p.get('open');
+    if (!se && !si && !og) return;
+    p.delete('signin_error'); p.delete('signin'); p.delete('open');
     var qs = p.toString();
     try { history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : '') + window.location.hash); } catch (e) {}
     if (currentUser) return;   
-    if (si === 'google') {
-      try { logActivity('landing_signin_handoff', 'the landing page could not start the Google sign-in itself', 'info', 'LANDING'); } catch (e) {}
+    if (se) {
+      showAuthError(_ltSignInFailed(String(se), 'sent from the landing page', 'landing page'));
+    } else if (si) {
+      try { logActivity('landing_signin_handoff', 'a landing page cached before SIGNIN-ONE-01 asked the app to start the Google sign-in', 'info', 'LANDING'); } catch (e) {}
       landingSignInWithGoogle();
     } else if (og === 'gift') {
       openGiftModal('landing');
     }
   }
-  async function _ltGisStart(back) {
-    var why = _ltGisOffReason();
-    if (why) {
-      if (GOOGLE_WEB_CLIENT_ID) { try { logActivity('gis_skipped', why, 'info', 'AUTH'); } catch (e) {} }
-      return null;
+  
+  function _ltFlushSignInNotes() {
+    if (!window.LTSignIn || !LTSignIn.takeNotes) return;
+    LTSignIn.takeNotes().forEach(function(n) {
+      var c = String((n && n.c) || '').replace(/[^a-z_]/gi, '').slice(0, 40);
+      var line = String((n && n.d) || '').slice(0, 200) + (n && n.t ? ' (' + Math.round((Date.now() - n.t) / 1000) + 's ago)' : '');
+      if (c === 'abandoned') _ltGisAbandonedSeen(line);
+      else { try { logActivity('gis_landing_note', c + ': ' + line, 'info', 'AUTH'); } catch (e) {} }
+    });
+  }
+  
+  function _ltFinishMsg(kind) {
+    switch (kind) {
+      case 'unreadable': return 'The answer from Google could not be read, so you are not signed in yet. Tap Sign in with Google to try again.';
+      case 'cancelled': return 'Google sign-in was cancelled, so you are not signed in. Tap Sign in with Google when you are ready.';
+      case 'google_error': return 'Google stopped the sign-in before it finished, so you are not signed in. Tap Sign in with Google to try again. If Google stops it again, email hello@lifetold.app.';
+      case 'state_mismatch': return 'This sign-in was started in another tab or window, or took longer than 15 minutes, so it was not used. Tap Sign in with Google here to sign in.';
+      case 'no_pending': return 'Google answered a sign-in that this browser did not start (it was started in another browser or app), so it was not used. Tap Sign in with Google here to sign in.';
+      case 'server_unreachable': return 'Google signed you in, but this device could not reach the LifeTold server to finish (check your internet or wifi). Tap Sign in with Google to try again.';
+      case 'server_error': return 'Google signed you in, but the LifeTold server had a problem finishing it. Wait a minute, then tap Sign in with Google to try again.';
+      case 'token_refused': return 'Google signed you in, but the LifeTold server did not accept the sign-in. Tap Sign in with Google to try again. If it happens again, email hello@lifetold.app.';
+      default: return 'The Google sign-in did not finish, so you are not signed in. Tap Sign in with Google to try again.';
     }
-    try {
-      var st = await LTSignIn.start(GOOGLE_WEB_CLIENT_ID, back);   
-      if (!st || !st.url) { try { logActivity('gis_skipped', String((st && st.skip) || 'no Google address came back'), 'info', 'AUTH'); } catch (e) {} return null; }
-      var gurl = st.url;
-      if (!window._ltGisHooked) {
-        window._ltGisHooked = true;
-        window.addEventListener('pageshow', function(ev) { if (ev && ev.persisted) _ltGisCheckAbandoned('back'); });
-      }
-      try { logActivity('gis_start', st.back ? 'shared page' : 'app', 'info', 'AUTH'); } catch (e) {}
-      window.location.assign(gurl);
-      return { data: { url: gurl }, error: null };
-    } catch (e) {
-      try { logActivity('gis_start_failed', String((e && e.message) || e) + '; used the older Google sign-in instead', 'warn', 'AUTH'); } catch (e2) {}
-      return null;
-    }
+  }
+  
+  function _ltIdTokenFailKind(err) {
+    var name = String((err && err.name) || ''), msg = String((err && err.message) || err || ''), st = (err && typeof err.status === 'number') ? err.status : null;
+    if (err && err._timeout) return 'server_unreachable';
+    if (st != null && st >= 500) return 'server_error';
+    if (/AuthRetryableFetchError/.test(name) || st === 0 || /failed to fetch|fetch failed|networkerror|network request failed|load failed|name_not_resolved|enotfound|eai_again|dns|internet_disconnected|network changed|timed? ?out/i.test(msg)) return 'server_unreachable';
+    try { if (navigator.onLine === false) return 'server_unreachable'; } catch (e) {}
+    return 'token_refused';
   }
   
   async function _ltGisFinish() {
     var g = _ltGisRet;
     _ltGisRet = null;
+    function finishFailed(ev, kind, detail, lvl, alert, extra) {
+      var line = kind + ': ' + detail + ' [' + _ltAuthEnv() + ']';
+      try { logActivity(ev, line, lvl, 'AUTH'); } catch (e) {}
+      if (alert) { try { notifyDev(lvl, 'AUTH', 'Google sign-in failed, ' + line); } catch (e) {} }
+      
+      if (g && g.back && g.back.indexOf(window.location.origin + '/') === 0) {
+        window.location.replace(g.back + (g.back.indexOf('?') >= 0 ? '&' : '?') + 'signin_error=' + kind);
+        return 'left';
+      }
+      try { showAuthError(_ltFinishMsg(kind) + (extra || '')); } catch (e) { logActivity('signin_msg_failed', String((e && e.message) || e), 'warn', 'AUTH'); }
+      return 'failed';
+    }
     if (!g) {
       var rd = String((_gre && _gre.message) || _gre);
       _gre = null;
-      try { logActivity('gis_return_unreadable', rd, 'warn', 'AUTH'); notifyDev('warn', 'AUTH', 'Google sign-in (new way): the answer from Google could not be read: ' + rd + ' (' + _ltAuthEnv() + ')'); } catch (e) {}
-      showAuthError('We could not read the answer from Google, so you are not signed in yet. Tap Sign in with Google to try again.');
-      return 'failed';
+      return finishFailed('gis_return_unreadable', 'unreadable', rd, 'warn', true);
     }
     if (g.error) {
-      var cancelled = (g.error === 'access_denied');
-      try { logActivity('gis_return_error', 'Google answered ' + g.error + ' after ' + g.age + 's', cancelled ? 'info' : 'warn', 'AUTH'); } catch (e) {}
-      if (!cancelled) {
-        _ltGisTurnOff('Google answered ' + g.error);
-        try { notifyDev('warn', 'AUTH', 'Google sign-in (new way): Google answered ' + g.error + ' (' + _ltAuthEnv() + '). That device now uses the older sign-in for 24 h.'); } catch (e) {}
-        showAuthError('Google did not finish the sign-in (' + String(g.error).replace(/[^a-z_]/gi, '') + '). Tap Sign in with Google to try again.');
-      } else {
-        showAuthError('Google sign-in was cancelled, so you are not signed in. Tap Sign in with Google when you are ready.');
-      }
-      return 'failed';
+      var gerr = String(g.error).replace(/[^a-z_]/gi, '').slice(0, 40);
+      if (gerr === 'access_denied') return finishFailed('gis_return_error', 'cancelled', 'Google answered access_denied after ' + g.age + 's', 'info', false);
+      return finishFailed('gis_return_error', 'google_error', 'Google answered ' + gerr + ' after ' + g.age + 's', 'warn', true, gerr ? ' (Google said: ' + gerr + ')' : '');
     }
     if (!g.ok || !g.token) {
-      var sm = g.had ? ('the sign-in did not match the one started here, or took over 15 min (' + g.age + 's)') : 'no sign-in was started in this browser';
-      try { logActivity('gis_state_mismatch', sm, 'warn', 'AUTH'); notifyDev('warn', 'AUTH', 'Google sign-in (new way): answer from Google not used: ' + sm + ' (' + _ltAuthEnv() + ')'); } catch (e) {}
-      showAuthError('This sign-in was started in another tab, or took too long, so it was not used. Tap Sign in with Google to try again.');
-      return 'failed';
+      if (!g.had) return finishFailed('gis_state_mismatch', 'no_pending', 'no sign-in was started in this browser', 'warn', true);
+      return finishFailed('gis_state_mismatch', 'state_mismatch', 'the answer did not match the sign-in started here, or took over 15 min (' + g.age + 's)', 'warn', true);
     }
     _ltStartSignInWait('google_idtoken');
     var t0 = Date.now(), r = null;
     try {
       r = await Promise.race([
         sb.auth.signInWithIdToken({ provider: 'google', token: g.token, nonce: g.nonce }),
-        new Promise(function(res) { setTimeout(function() { res({ error: { message: 'no answer after 20 s' } }); }, 20000); })
+        new Promise(function(res) { setTimeout(function() { res({ error: { message: 'no answer after 20 s', _timeout: true } }); }, 20000); })
       ]);
     } catch (e) { r = { error: e }; try { logActivity('gis_exception', String((e && e.message) || e), 'warn', 'AUTH'); } catch (e2) {} }
     var secs = Math.round((Date.now() - t0) / 100) / 10;
     if (!r || r.error) {
-      var em = String((r && r.error && r.error.message) || (r && r.error) || 'no answer');
-      try { logActivity('gis_signin_failed', em + ' after ' + secs + 's', 'error', 'AUTH'); } catch (e) {}
-      try { notifyDev('error', 'AUTH', 'Google sign-in (new way) refused: ' + em + ' (' + _ltAuthEnv() + '). That device now uses the older sign-in for 24 h. Check the client ID in Supabase, Authentication, Sign In / Providers, Google.'); } catch (e) {}
-      _ltGisTurnOff('the Google token was refused: ' + em);
+      var er = (r && r.error) || { message: 'no answer' };
+      var kind = _ltIdTokenFailKind(er);
+      var em = String(er.name ? er.name + ': ' : '') + String(er.message || er).slice(0, 200) + (typeof er.status === 'number' ? ' (status ' + er.status + ')' : '');
       _ltEndSignInWait('failed');
-      showAuthError('We could not finish signing you in with Google (the sign-in was refused). Tap Sign in with Google to try again.');
-      return 'failed';
+      return finishFailed('gis_signin_failed', kind, em + ' after ' + secs + 's', kind === 'server_unreachable' ? 'warn' : 'error', true);
     }
     try { logActivity('gis_signin_ok', 'signed in with the Google ID token in ' + secs + 's', 'info', 'AUTH'); } catch (e) {}
     var here = window.location.origin + window.location.pathname + window.location.search;
@@ -10995,46 +11034,6 @@
       return 'left';
     }
     return 'ok';
-  }
-  function _ltGoToProvider(r) {
-    var url = r && r.data && r.data.url;
-    if (!url) return { error: { message: 'no sign-in address came back' } };
-    _ltBackupVerifier();
-    window.location.assign(url);
-    return r;
-  }
-  async function _ltOAuth(provider, redirectTo) {
-    
-    
-    var _ret = redirectTo || (window.location.origin + window.location.pathname);
-    if (_ret.indexOf(window.location.origin + '/app/') === 0) _ret = window.location.origin + '/' + _ret.slice((window.location.origin + '/app/').length);
-    var opts = { provider: provider, options: { redirectTo: _ret, skipBrowserRedirect: true } };
-    
-    
-    if (provider === 'google') { var _gis = await _ltGisStart(redirectTo); if (_gis) return _gis; }   
-    function limit(p, ms) {
-      return Promise.race([p, new Promise(function(res) { setTimeout(function() { res({ error: { message: 'no answer after ' + ms + 'ms', _timeout: true } }); }, ms); })]);
-    }
-    var r;
-    try { r = await limit(sb.auth.signInWithOAuth(opts), 7000); } catch (e) { r = { error: e }; try { logActivity('oauth_exception', provider + ' (try 1): ' + String((e && e.message) || e), 'warn', 'AUTH'); } catch (_) {} }
-    if (!r || !r.error) return _ltGoToProvider(r);
-    logActivity('oauth_retry', provider + ': ' + String(r.error.message || r.error), 'warn', 'AUTH');
-    try {   
-      _ltClearAuthStorage();
-      var tmp = supabase.createClient(SUPABASE_URL, SUPABASE_ANON, {
-        auth: { persistSession: true, autoRefreshToken: false, detectSessionInUrl: false, flowType: 'pkce', lock: _ltAuthLock }
-      });
-      r = await limit(tmp.auth.signInWithOAuth(opts), 7000);
-    } catch (e) { r = { error: e }; try { logActivity('oauth_exception', provider + ' (try 2): ' + String((e && e.message) || e), 'warn', 'AUTH'); } catch (_) {} }
-    if (r && r.error) {
-      var _bn = _ltAuthTrouble('button_no_answer', provider + ': ' + String(r.error.message || r.error));
-      if (_bn >= 2) _ltAutoRepairAuth('sign-in button failed twice');
-    } else {
-      logActivity('oauth_recovered', provider, 'warn', 'AUTH');
-      notifyDev('warn', 'AUTH', 'Sign-in button was stuck; recovered by automatic retry (' + _ltAuthEnv() + ')');
-      return _ltGoToProvider(r);
-    }
-    return r || {};
   }
   
   function _ltAuthEnv() {
@@ -11094,11 +11093,6 @@
   
   
   
-  
-  
-  
-  
-  
   async function landingSignInWithGoogle() {
     
     const btn = document.getElementById('landingTopSignIn');
@@ -11110,79 +11104,11 @@
     if (btn) { btn.disabled = true; btn.textContent = 'Redirecting\u2026'; }
     const _errEl = document.getElementById('landingAuthError');
     if (_errEl) _errEl.style.display = 'none';
-    try {
-      const { error } = await _ltOAuth('google');
-      if (error) {
-        showAuthError('Google sign-in failed. Please try again.');
-        notifyDev('error', 'AUTH', 'Google OAuth error: ' + error.message);
-        logActivity('sign_in_failed', 'google_oauth_error: ' + error.message, 'error', 'AUTH');
-        _restoreBtn();
-      }
-      
-      
-    } catch (e) {
-      showAuthError('Google sign-in failed. Please try again.');
-      notifyDev('error', 'AUTH', 'Google OAuth exception: ' + e.message);
-      logActivity('sign_in_failed', 'google_oauth_exception: ' + e.message, 'error', 'AUTH');
-      _restoreBtn();
-    }
-  }
-
-  
-  
-  
-  async function landingSignInWithApple() {
-    const btn = document.getElementById('landingAppleBtn');
-    const original = btn.innerHTML;
-    btn.disabled = true;
-    btn.innerHTML = 'Redirecting…';
-    document.getElementById('landingAuthError').style.display = 'none';
-    try {
-      const { error } = await _ltOAuth('apple');
-      if (error) {
-        showAuthError('Apple sign-in failed. Please try again.');
-        notifyDev('error', 'AUTH', 'Apple OAuth error: ' + error.message);
-        logActivity('sign_in_failed', 'apple_oauth_error: ' + error.message, 'error', 'AUTH');
-        btn.disabled = false;
-        btn.innerHTML = original;
-      }
-      
-    } catch (e) {
-      showAuthError('Apple sign-in failed. Please try again.');
-      notifyDev('error', 'AUTH', 'Apple OAuth exception: ' + e.message);
-      logActivity('sign_in_failed', 'apple_oauth_exception: ' + e.message, 'error', 'AUTH');
-      btn.disabled = false;
-      btn.innerHTML = original;
-    }
-  }
-
-  
-  
-  
-  
-  async function landingSignInWithFacebook() {
-    const btn = document.getElementById('landingFacebookBtn');
-    const original = btn.innerHTML;
-    btn.disabled = true;
-    btn.innerHTML = 'Redirecting…';
-    document.getElementById('landingAuthError').style.display = 'none';
-    try {
-      const { error } = await _ltOAuth('facebook');
-      if (error) {
-        showAuthError('Facebook sign-in failed. Please try again.');
-        notifyDev('error', 'AUTH', 'Facebook OAuth error: ' + error.message);
-        logActivity('sign_in_failed', 'facebook_oauth_error: ' + error.message, 'error', 'AUTH');
-        btn.disabled = false;
-        btn.innerHTML = original;
-      }
-      
-    } catch (e) {
-      showAuthError('Facebook sign-in failed. Please try again.');
-      notifyDev('error', 'AUTH', 'Facebook OAuth exception: ' + e.message);
-      logActivity('sign_in_failed', 'facebook_oauth_exception: ' + e.message, 'error', 'AUTH');
-      btn.disabled = false;
-      btn.innerHTML = original;
-    }
+    var r = null;
+    try { r = await _ltGoogleSignIn('', 'app'); }
+    catch (e) { r = { error: { code: 'start_failed', message: _ltSignInFailed('start_failed', 'thrown: ' + String((e && e.message) || e), 'app') } }; logActivity('sign_in_failed', 'google start threw: ' + String((e && e.message) || e), 'error', 'AUTH'); }
+    if (r && r.error) { showAuthError(r.error.message); _restoreBtn(); }
+    
   }
 
   
@@ -11657,6 +11583,8 @@
     return true;
   }
 
+  
+  
   
   
   
@@ -39629,7 +39557,6 @@
 
     
     
-    
     on('landingTopSignIn',   'click', function() { var b = document.getElementById('landingTopSignIn'); if (b && !b.disabled) landingSignInWithGoogle(); });   
     on('landingStartBtn',    'click', function() { var b = document.getElementById('landingTopSignIn'); if (b && !b.disabled) landingSignInWithGoogle(); });   
     (function() {   
@@ -39639,8 +39566,7 @@
       new MutationObserver(syncStartBtn).observe(top, { attributes: true, attributeFilter: ['disabled'], childList: true });
       syncStartBtn();
     })();
-    on('landingAppleBtn',    'click', landingSignInWithApple); 
-    on('landingFacebookBtn', 'click', landingSignInWithFacebook); 
+    
 
     
     on('themeBtn',      'click', toggleTheme);
