@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lifetold-version" content="v7.500">
+<meta name="lifetold-version" content="v7.501">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -5199,7 +5199,7 @@ style="flex:2;padding:9px;background:var(--surface);border:1px solid var(--borde
 </div>
 <div id="consolidateAiStatus" style="font-size:0.8rem;color:var(--text-light);margin-bottom:10px;min-height:1.2em"></div>
 <div style="display:flex;gap:10px;flex-wrap:wrap">
-<button id="consolidateApproveBtn" style="padding:8px 20px;border:none;border-radius:8px;background:var(--sage);color:#fff;font-size:0.82rem;font-weight:700;cursor:pointer;flex:1">✓ Save Merged Entry &amp; Delete Originals</button>
+<button id="consolidateApproveBtn" style="padding:8px 20px;border:none;border-radius:8px;background:var(--sage);color:#fff;font-size:0.82rem;font-weight:700;cursor:pointer;flex:1">✓ Save merged memory</button>
 </div>
 <p style="font-size:0.72rem;color:var(--text-light);margin-top:8px">Included originals will be deleted and replaced with the merged version. Excluded entries are kept as-is.</p>
 </div>
@@ -6264,7 +6264,7 @@ Tap <strong style="color:white">Share</strong> &#11014; then <strong style="colo
 
 
 
-const APP_VERSION = 'v7.500';
+const APP_VERSION = 'v7.501';
 
 
 
@@ -11850,13 +11850,21 @@ return {
 };
 }
 
+
+
+
+function _withoutPutAway(list) {
+var arch = {};
+(list || []).forEach(function(e) { if (e && e.category === '_archived' && e.id) arch[e.id] = true; });
+return (list || []).filter(function(e) { return e && e.category !== '_archived' && !(e.parent_entry_id && arch[e.parent_entry_id]); });
+}
 async function loadEntries() {
 if (!currentUser) return;
 try {
 const res = await fetch(DB_URL + '?user_id=eq.' + currentUser.id + '&order=timestamp.asc', { headers: getAuthHeaders() });
 if (!res.ok) { handleAuthError(res); return; }
 const data = await res.json();
-entries = data || [];
+entries = _withoutPutAway(data || []);
 
 if (_undoEntryId) { var _pend = _undoEntryId; entries = entries.filter(function(e) { return e.id !== _pend && e.parent_entry_id !== _pend; }); }
 const nameEntry      = entries.find(e => e.category === '_profile_name');
@@ -17849,6 +17857,7 @@ var _scScope   = null;
 var _scLength  = null;
 var _scSelected = null;
 var _scChapterSelections = [];
+var _scVoice = null;
 
 
 var _scStorySelectMode   = false;
@@ -17862,6 +17871,7 @@ var _scStoryPendingComedyIntensity = null;
 var _scStoryPendingPoetryType      = null;
 var _scStoryPendingSongStyle       = null;
 var _scStoryPendingTheme           = null;
+var _scStoryPendingVoice           = null;
 var _scStorySelected      = [];
 var _SC_FORMAT_STEPS = [
 { emoji: '📖', label: 'Prose Narrative',  value: 'prose',     desc: 'Warm, literary memoir — the classic' },
@@ -17948,8 +17958,66 @@ _scScope             = null;
 _scLength            = null;
 _scSelected          = null;
 _scChapterSelections = [];
+_scVoice             = null;
 if (typeof _scSheetClose === 'function') _scSheetClose();
 _scRender();
+}
+
+
+
+
+
+
+function _storyIsOther() { return !!(userProfile && userProfile.subjectMode === 'other' && String(userProfile.subjectName || '').trim()); }
+function _storyRelWord() {
+var r = String((userProfile && userProfile.relationship) || '').trim().replace(/^my\s+/i, '');
+return r ? r.charAt(0).toUpperCase() + r.slice(1) : '';
+}
+function _storySubjectFirst() { return String((userProfile && userProfile.subjectName) || '').trim().split(/\s+/)[0] || ''; }
+function _storyVoiceRows() {
+var rel = _storyRelWord(), nm = _storySubjectFirst(), rows = [];
+if (rel) rows.push({ value: 'relation', emoji: '\ud83d\udc6a', label: rel + ' did', desc: '\u201c' + rel + ' grew up in\u2026\u201d Told about ' + nm + ', calling them ' + rel + '.' });
+rows.push({ value: 'name', emoji: '\ud83d\udcdd', label: nm + ' did', desc: '\u201c' + nm + ' grew up in\u2026\u201d Told about ' + nm + ' by name.' });
+rows.push({ value: 'first', emoji: '\ud83d\udde3\ufe0f', label: 'I did', desc: '\u201cI grew up in\u2026\u201d Told as ' + nm + ', in their own words.' });
+return rows;
+}
+function _storyVoiceNow() {
+var v = _scVoice || (_storyRelWord() ? 'relation' : 'name');
+if (v === 'relation' && !_storyRelWord()) v = 'name';
+return v;
+}
+
+
+
+
+
+
+var STORY_FREE_MAX_CHARS = 40000;
+function _storyInputChars(list) {
+return (list || []).reduce(function(n, e) {
+if (!e) return n;
+return n + 10 + ['answer', 'title', 'era', 'location', 'people', 'chapter', 'category'].reduce(function(m, k) { return m + String(e[k] || '').length; }, 0);
+}, 0);
+}
+
+function _storyTooBigFor(list) {
+if (typeof isPremium === 'function' && isPremium()) return null;
+var chars = _storyInputChars(list);
+if (chars <= STORY_FREE_MAX_CHARS) return null;
+var words = _storyWordCount(list);
+return { chars: chars, words: words, limitWords: Math.max(100, Math.floor((words * STORY_FREE_MAX_CHARS / chars) / 100) * 100) };
+}
+
+function _storyCanUpgrade() { return !isAndroidApp() || (typeof playCanBuy === 'function' && playCanBuy()); }
+function _storyTooBigText(info) {
+if (info && info.premium && info.error) return String(info.error);
+return 'The memories you chose come to about ' + Number(info.words || 0).toLocaleString() + ' words. A free story can use up to about ' +
+Number(info.limitWords || 0).toLocaleString() + ', so Gethro can write each memory properly instead of skimming. Choose fewer memories or some chapters. ' +
+(_storyCanUpgrade() ? 'Or upgrade to Premium to write from all of them.' : 'Stories from all your memories are available with a Premium account.');
+}
+function _storyUpgradeTap(where) {
+logActivity('story_too_big_upgrade', where, 'info', 'STORY');
+if (isAndroidApp()) openPlayPaywall(); else startUpgradeCheckout();
 }
 
 
@@ -18106,6 +18174,10 @@ var cs = _scFind(_SC_COMEDY_STYLES, _scComedyStyle);
 h += _scOptHtml('sc-open-comedy', 'Style', cs ? cs.emoji + ' ' + escHtml(cs.label) : 'Choose a style');
 }
 h += _scOptHtml('sc-open-theme', 'Theme (optional)', _scTheme ? escHtml(_scTheme) : 'None. Add a topic, a mood or anything you like.', _scTheme ? 'Change' : 'Add');
+if (_storyIsOther()) {
+var vr = _storyVoiceRows().filter(function(r) { return r.value === _storyVoiceNow(); })[0];
+h += _scOptHtml('sc-open-voice', 'Told as', vr ? escHtml(vr.label) + ' \u00b7 ' + escHtml(vr.desc.split('\u201d')[0] + '\u201d') : '');
+}
 } else {
 if (!_scScope) _scScope = 'all';
 h += _scOptHtml('sc-open-memories', 'Memories', escHtml(_scChosenSummary()));
@@ -18177,7 +18249,7 @@ b += _scBigBtn('sc-sheet-done', '', 'Done', true);
 t = 'Which memories?';
 b = _scList(_SC_SCOPE_ROWS.map(function(r) { return _scRowHtml('sc-scope', r.value, r.emoji, r.label, r.desc, _scScope === r.value, false); }).join(''));
 if (_scScope === 'chapter') {
-var realE = (entries || []).filter(function(e) { return !String(e.category || '').startsWith('_profile'); });
+var realE = _storyUsableEntries(entries);
 var order = [], seen = {};
 realE.forEach(function(e) { var ch = e.chapter || e.category || 'Unspecified'; if (!seen[ch]) { seen[ch] = true; order.push(ch); } });
 if (!order.length) order = ['Unspecified'];
@@ -18188,6 +18260,15 @@ return _scChipHtml('sc-chapter', ch, escHtml(ch) + ' (' + n + ')', _scChapterSel
 b += _scHint(escHtml(_scChosenSummary()));
 b += _scBigBtn('sc-sheet-done', '', 'Done', true);
 }
+} else if (kind === 'voice') {
+t = 'Whose voice?';
+b = _scList(_storyVoiceRows().map(function(r) { return _scRowHtml('sc-voice', r.value, r.emoji, r.label, escHtml(r.desc), _storyVoiceNow() === r.value, false); }).join(''));
+b += _scHint('All three are true to the memories. Only the way it is told changes.');
+} else if (kind === 'big') {
+t = 'Too many memories for one free story';
+b = '<p style="font-size:0.88rem;line-height:1.5;margin:0 0 4px;color:var(--text);' + _SC_FONT + '">' + escHtml(_storyTooBigText(_scSheetArg || {})) + '</p>';
+b += _scBigBtn('sc-big-fewer', '', 'Choose fewer memories', true);
+if (_storyCanUpgrade()) b += _scBigBtn('sc-upgrade', '', '\u2728 Upgrade to Premium', false);
 } else if (kind === 'material') {
 var key = _scSheetArg, need = STORY_MIN_WORDS[key] || 0;
 var have = _storyWordCount(_scChosenEntries());
@@ -18253,6 +18334,10 @@ case 'sc-open-song':     _scSheetOpen('song'); return;
 case 'sc-open-comedy':   _scSheetOpen('comedy'); return;
 case 'sc-open-theme':    _scSheetOpen('theme'); return;
 case 'sc-open-memories': _scSheetOpen('memories'); return;
+case 'sc-open-voice':    _scSheetOpen('voice'); return;
+case 'sc-voice':         _scVoice = value; _scSheetClose(); break;
+case 'sc-big-fewer':     _scSheetClose(); _scSheetOpen('memories'); return;
+case 'sc-upgrade':       _scSheetClose(); _scRender(); _storyUpgradeTap('wizard'); return;
 case 'sc-sheet-done':    _scSheetClose(); break;
 case 'sc-poem-type':     _scPoetryType = value; _scSheetClose(); break;
 case 'sc-song-mood':     _scSongStyle = value; _scSongStyleMode = 'genre'; _scSongSearchText = ''; _scSheetRender(); _scRender(); return;
@@ -18310,6 +18395,13 @@ logActivity('story_not_enough_material', 'length screen: ' + (_scFormat || '') +
 _scSheetOpen('material', key);
 return;
 }
+
+var big = (_scFormat !== 'mywords' && !_scPicks()) ? _storyTooBigFor(_scChosenEntries()) : null;
+if (big) {
+logActivity('story_too_big', 'wizard: ' + (_scFormat || '') + '/' + (_scScope || 'all') + ': about ' + big.words + ' words, ' + big.chars + ' chars, free limit ' + STORY_FREE_MAX_CHARS, 'info', 'STORY');
+_scSheetOpen('big', big);
+return;
+}
 var fmt    = _scFormat;
 var mine   = (fmt === 'mywords');
 var funny  = mine ? false : !!_scFunny;
@@ -18320,6 +18412,7 @@ var sStyle = (fmt === 'song') ? _scSongStyle : null;
 var sLen   = (fmt === 'song') ? _scSongLength : null;
 var theme  = mine ? null : (_scTheme || null);
 var length = _scHasLength() ? _scLength : null;
+var voice  = (mine || !_storyIsOther()) ? null : _storyVoiceNow();
 if (_scPicks()) {
 _scStoryPendingFormat = fmt;
 _scStoryPendingScope  = _scScope;
@@ -18330,6 +18423,7 @@ _scStoryPendingComedyIntensity = cInt;
 _scStoryPendingPoetryType      = pType;
 _scStoryPendingSongStyle       = sStyle;
 _scStoryPendingTheme           = theme;
+_scStoryPendingVoice           = voice;
 _scStorySelectLimit   = 0;
 _scStorySelected      = (_scStoryPreselect || []).slice();
 _scStoryPreselect     = null;
@@ -18338,7 +18432,7 @@ showPanel('entries', null, 2);
 _entriesShowStoryBar();
 return;
 }
-generateStory(fmt, _scScope, length, null, funny, cStyle, cInt, pType, sStyle, sLen, theme);
+generateStory(fmt, _scScope, length, null, funny, cStyle, cInt, pType, sStyle, sLen, theme, voice);
 }
 
 
@@ -18412,8 +18506,20 @@ return best;
 }
 
 
+
+
+
+
+function _storyUsableEntries(list) {
+var arch = {};
+(list || []).forEach(function(e) { if (e && e.category === '_archived' && e.id) arch[e.id] = true; });
+return (list || []).filter(function(e) {
+var c = String((e && e.category) || '');
+return !c.startsWith('_profile') && c !== '_archived' && !(e.parent_entry_id && arch[e.parent_entry_id]);
+});
+}
 function _scChosenEntries() {
-var all = (entries || []).filter(function(e) { return !String(e.category || '').startsWith('_profile'); });
+var all = _storyUsableEntries(entries);
 if (_scScope === 'chapter' && _scChapterSelections.length) {
 return all.filter(function(e) { return _scChapterSelections.indexOf(e.chapter || e.category || 'Unspecified') !== -1; });
 }
@@ -18433,6 +18539,7 @@ if (a.format === 'poetry' && a.poetryType) _scPoetryType = a.poetryType;
 if (a.format === 'song' && a.songStyle !== undefined) _scSongStyle = a.songStyle;
 if (a.funny !== undefined) { _scFunny = !!a.funny; _scComedyStyle = a.comedyStyle || null; _scComedyIntensity = a.comedyIntensity || null; }
 if (a.theme !== undefined) _scTheme = a.theme || null;
+if (a.voice !== undefined) _scVoice = a.voice || null;
 _scPoetrySubStep = false; _scSongSubStep = false; _scThemeSubStep = false; _scRoastSubStep = null;
 
 if (a.format === 'song' && a.songLength) _scSongLength = a.songLength;
@@ -18484,6 +18591,36 @@ box.appendChild(h); box.appendChild(t); box.appendChild(row);
 host.appendChild(box);
 }
 
+function _storyTooBigPanel(host, info) {
+if (!host) return;
+host.innerHTML = '';
+host.style.display = 'block'; host.className = '';
+var box = document.createElement('div');
+box.className = 'lt-material-panel';
+box.style.cssText = 'text-align:center;padding:32px 20px;font-family:\'Lato\',sans-serif';
+var h = document.createElement('p');
+h.style.cssText = 'font-family:\'Playfair Display\',serif;font-size:1.2rem;margin:0 0 12px;color:var(--text)';
+h.textContent = info.premium ? 'Too many memories for one story' : 'Too many memories for one free story';
+var t = document.createElement('p');
+t.style.cssText = 'color:var(--text-light);font-size:0.92rem;max-width:420px;margin:0 auto 20px;line-height:1.55';
+t.textContent = _storyTooBigText(info);
+var row = document.createElement('div');
+row.style.cssText = 'display:flex;flex-direction:column;gap:10px;align-items:center';
+function _stbBtn(label, primary, fn) {
+var b = document.createElement('button');
+b.type = 'button';
+b.className = primary ? 'btn btn-primary' : 'btn btn-ghost';
+b.style.minWidth = '240px';
+b.textContent = label;
+b.addEventListener('click', fn);
+row.appendChild(b);
+}
+_stbBtn('Choose fewer memories', true, function() { _scBackToMemories(); _scSheetOpen('memories'); });
+if (!info.premium && _storyCanUpgrade()) _stbBtn('\u2728 Upgrade to Premium', false, function() { _storyUpgradeTap('story_area'); });
+box.appendChild(h); box.appendChild(t); box.appendChild(row);
+host.appendChild(box);
+}
+
 
 function _storyShowThemeNote(note) {
 var out = document.getElementById('storyOutput');
@@ -18505,10 +18642,11 @@ c.querySelectorAll('.lt-theme-note, .lt-material-panel').forEach(function(n) { n
 return c.innerHTML;
 }
 
-async function generateStory(format, scope, length, selectedTimestamps, funny, comedyStyle, comedyIntensity, poetryType, songStyle, songLength, theme) {
+async function generateStory(format, scope, length, selectedTimestamps, funny, comedyStyle, comedyIntensity, poetryType, songStyle, songLength, theme, voice) {
 if (!currentUser) return toast('Please sign in first');
 _storyLastArgs = { format: format, scope: scope, length: length, selectedTimestamps: selectedTimestamps, funny: funny, comedyStyle: comedyStyle,
 comedyIntensity: comedyIntensity, poetryType: poetryType, songStyle: songStyle, songLength: songLength, theme: theme,
+voice: voice || null,
 chapters: (scope === 'chapter') ? _scChapterSelections.slice() : [] };
 var allRealEntries = entries.filter(e => !String(e.category || '').startsWith('_profile'));
 if (!allRealEntries.length) return toast('There are no memories to write from yet. Add a memory first, then come back to Create.');
@@ -18519,9 +18657,9 @@ if (!allRealEntries.length) return toast('There are no memories to write from ye
 
 
 
-var realEntries;
+var realEntries, storyEntries = _storyUsableEntries(allRealEntries);
 if (scope === 'chapter' && _scChapterSelections.length) {
-realEntries = allRealEntries.filter(function(e) {
+realEntries = storyEntries.filter(function(e) {
 return _scChapterSelections.indexOf(e.chapter || e.category || 'Unspecified') !== -1;
 });
 if (!realEntries.length) { toast('No entries found in selected chapters — try a different selection'); return; }
@@ -18535,7 +18673,8 @@ toast('The memories you picked couldn\u2019t be found. They may have been delete
 return;
 }
 } else {
-realEntries = allRealEntries;
+realEntries = storyEntries;
+if (!realEntries.length) { toast('All your memories here were merged into others. Open My Memories to check them, then try again.'); logActivity('story_no_usable', allRealEntries.length + ' rows, all merged originals', 'warn', 'STORY'); return; }
 }
 
 logActivity('story_generated', format + '/' + (scope || 'all') + '/' + (length || 'mywords'), 'info', 'AI');
@@ -18626,7 +18765,16 @@ skeleton.style.display = 'none';
 if (timeEst) timeEst.style.display = 'none';
 logActivity('story_not_enough_material', format + '/' + (length || '-') + ': ' + wordCount + ' words, needs ' + _mNeed, 'info', 'STORY');
 _storyMaterialPanel(out, { have: wordCount, needed: _mNeed, key: _mKey, format: format, current: length,
-onUse: function(l) { generateStory(format, scope, l, selectedTimestamps, funny, comedyStyle, comedyIntensity, poetryType, songStyle, songLength, theme); } });
+onUse: function(l) { generateStory(format, scope, l, selectedTimestamps, funny, comedyStyle, comedyIntensity, poetryType, songStyle, songLength, theme, voice); } });
+return;
+}
+
+var _big = _storyTooBigFor(realEntries);
+if (_big) {
+skeleton.style.display = 'none';
+if (timeEst) timeEst.style.display = 'none';
+logActivity('story_too_big', format + '/' + (scope || 'all') + ': about ' + _big.words + ' words, ' + _big.chars + ' chars, free limit ' + STORY_FREE_MAX_CHARS, 'info', 'STORY');
+_storyTooBigPanel(out, _big);
 return;
 }
 
@@ -18660,6 +18808,7 @@ songLength:      iSongLength,
 theme:           (theme && format !== 'mywords') ? String(theme).slice(0, 200) : null,
 chapters:        (scope === 'chapter') ? _scChapterSelections.slice(0, 60) : [],
 timestamps:      (scope === 'selected' || scope === 'single') ? (selectedTimestamps || []).slice(0, 1000) : [],
+voice:           (voice && _storyIsOther()) ? voice : null,
 });
 const story = storyRes.story;
 const themeNote = (storyRes && typeof storyRes.theme_note === 'string') ? storyRes.theme_note.trim() : '';
@@ -18682,7 +18831,7 @@ funnyCaptions[e.timestamp] = capRes.caption || '';
 await Promise.all([_capWorker(), _capWorker()]);
 }
 
-currentStory = { text: story, mode: length || format, funny: isFunny, comedyStyle: iComedyStyle, comedyIntensity: iComedyIntensity, poetryType: iPoetryType, songStyle: iSongStyle, songLength: iSongLength, funnyCaptions, photoEntries, theme: (theme && format !== 'mywords') ? theme : null };
+currentStory = { text: story, mode: length || format, funny: isFunny, comedyStyle: iComedyStyle, comedyIntensity: iComedyIntensity, poetryType: iPoetryType, songStyle: iSongStyle, songLength: iSongLength, funnyCaptions, photoEntries, theme: (theme && format !== 'mywords') ? theme : null, voice: voice || null };
 
 
 
@@ -18705,6 +18854,9 @@ if (nudge) nudge.style.display = 'none';
 } catch (err) {
 
 if (err && err.code === 'not_enough_material') logActivity('story_not_enough_material', 'server: ' + (format || '') + '/' + ((err.body && err.body.length) || length || '-') + ': ' + ((err.body && err.body.have) || 0) + ' words, needs ' + ((err.body && err.body.needed) || 0), 'info', 'STORY');
+
+else if (err && err.code === 'story_too_big') logActivity('story_too_big', 'server: ' + (format || '') + '/' + (length || '-') + ': about ' + ((err.body && err.body.words) || 0) + ' words' + (err.body && err.body.premium ? ' (Premium, alerted by GETHRO_PROXY)' : ''), (err.body && err.body.premium) ? 'warn' : 'info', 'STORY');
+else if (err && err.code === 'story_cut_off') logActivity('story_cut_off', 'server stopped the story at its token limit (alerted by GETHRO_PROXY): ' + (format || '') + '/' + (length || '-'), 'error', 'STORY');
 else { dbgErr('STORY', err); notifyDev('error', 'STORY', String(err && err.message || err)); logActivity('story_error', String(err && err.message || err), 'error', 'STORY'); }
 skeleton.style.display = 'none';
 var configuratorEl2 = document.getElementById('storyConfigurator');
@@ -18715,7 +18867,12 @@ if (err && err.code === 'not_enough_material' && err.body) {
 if (configuratorEl2) configuratorEl2.style.display = 'none';
 var _a = _storyLastArgs || {};
 _storyMaterialPanel(out, { have: err.body.have || 0, needed: err.body.needed || 0, key: _storyMinKey(_a.format || format, err.body.length || length), format: _a.format || format, current: length,
-onUse: function(l) { generateStory(format, scope, l, selectedTimestamps, funny, comedyStyle, comedyIntensity, poetryType, songStyle, songLength, theme); } });
+onUse: function(l) { generateStory(format, scope, l, selectedTimestamps, funny, comedyStyle, comedyIntensity, poetryType, songStyle, songLength, theme, voice); } });
+return;
+}
+if (err && err.code === 'story_too_big' && err.body) {
+if (configuratorEl2) configuratorEl2.style.display = 'none';
+_storyTooBigPanel(out, { words: err.body.words || 0, limitWords: err.body.limitWords || 0, premium: !!err.body.premium, error: String((err && err.message) || '') });
 return;
 }
 var errText = String((err && err.message) || err || '');
@@ -18730,6 +18887,8 @@ else if (rr === 'site_breaker') userMsg = 'Gethro is very busy right now, so the
 else if (rr === 'user_blocked') userMsg = 'Gethro has paused on your account for a short while, so the story wasn\u2019t written. You can try again ' + rl.when + '.';
 else if (rr === 'action_hour' || rr === 'action_day') userMsg = 'Story writing has reached its own limit ' + rl.period + ', so this one wasn\u2019t written. It starts again ' + rl.when + '.';
 else userMsg = 'You\u2019ve used your Gethro allowance for now, so the story wasn\u2019t written. You can write it ' + rl.when + '.';
+} else if (err && err.code === 'story_cut_off') {
+userMsg = errText + again;
 } else if (err && err.busy) {
 userMsg = 'Gethro was busy with your other requests, so the story wasn\u2019t written.' + again;
 } else if ((err && err.timedOut) || /Timed out/i.test(errText)) {
@@ -18957,6 +19116,7 @@ _scPoetryType = a.poetryType || null; _scSongStyle = a.songStyle || null; _scSon
 _scTheme = a.theme || null; _scThemeMode = a.theme ? 'freetext' : null;
 _scScope = a.scope || 'all'; _scLength = a.length || null;
 _scChapterSelections = (a.chapters || []).slice();
+_scVoice = a.voice || null;
 _scStoryPreselect = (a.scope === 'selected' && a.selectedTimestamps) ? a.selectedTimestamps.slice() : null;
 if (typeof _scSheetClose === 'function') _scSheetClose();
 _scStep = 2;
@@ -18974,7 +19134,7 @@ if (!a) return;
 logActivity('story_another_version', (a.format || '') + '/' + (a.length || '-'), 'info', 'STORY');
 _storyResetOutput();
 if (a.scope === 'chapter') _scChapterSelections = (a.chapters || []).slice();
-generateStory(a.format, a.scope, a.length, a.selectedTimestamps, a.funny, a.comedyStyle, a.comedyIntensity, a.poetryType, a.songStyle, a.songLength, a.theme);
+generateStory(a.format, a.scope, a.length, a.selectedTimestamps, a.funny, a.comedyStyle, a.comedyIntensity, a.poetryType, a.songStyle, a.songLength, a.theme, a.voice);
 }
 function _storyDraftKey() { return currentUser ? 'lt_story_draft_' + currentUser.id : null; }
 function _storyDraftKeep() {
@@ -20649,9 +20809,9 @@ async function exportBookPDF() {
 await _pubRepliesLoad();
 var built = _buildBookHtmlContent();
 if (!built) return toast('No enabled sections to export — add pieces to your book first.');
-var name = userProfile.name || 'My';
+var name = (_storyIsOther() ? userProfile.subjectName : userProfile.name) || 'My';
 var title = (_bookSettings.title || name + "'s Life Story");
-var author = (_bookSettings.author || name);
+var author = (_bookSettings.author || userProfile.name || name);
 var fileHtml = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + escHtml(title) + '</title>'
 + '<style>body{font-family:Georgia,serif;max-width:620px;margin:40px auto;padding:0 40px;color:#2c2416;line-height:1.9;font-size:11pt}'
 + 'h1{font-size:2rem;text-align:center}h2{font-size:1.3rem;margin:2em 0 0.6em;border-bottom:2px solid #c9a96e;padding-bottom:6px}'
@@ -20691,7 +20851,7 @@ _bookPreview._isBook    = true;
 currentStory = {
 text:  built.text,
 mode:  'prose',
-title: _bookSettings.title || (userProfile.name ? userProfile.name + "'s Life Story" : 'My Life Story'),
+title: _bookSettings.title || ((_storyIsOther() ? userProfile.subjectName : userProfile.name) ? (_storyIsOther() ? userProfile.subjectName : userProfile.name) + "'s Life Story" : 'My Life Story'),
 _isMultiSection: true
 };
 
@@ -21604,7 +21764,7 @@ const caps   = funnyCaptions || {};
 const funny  = funnyOverride !== undefined ? funnyOverride : (mode === 'funny');
 const cStyle = comedyStyleOverride || (currentStory && currentStory.comedyStyle) || null;
 const cInt   = comedyIntensityOverride || (currentStory && currentStory.comedyIntensity) || null;
-const name   = userProfile.name || 'Their';
+const name   = (_storyIsOther() ? userProfile.subjectName : userProfile.name) || 'Their';
 
 
 const isSongMode = (mode === 'song') || (currentStory && currentStory.mode === 'song');
@@ -23153,6 +23313,7 @@ host.appendChild(mk('p', _ev.src === EV_PIECE
 return;
 }
 _ev.rows.forEach(function(v, i) {
+if (_ev.src !== EV_PIECE && v.meta && v.meta.event === 'merged') { host.appendChild(_muCard(v, i, mk)); return; }
 var card = mk('div', null, 'border:1px solid var(--border);border-radius:10px;padding:12px 14px');
 var head = mk('div'); card.appendChild(head);
 var named = v.meta && v.meta.name;
@@ -23166,6 +23327,100 @@ var b = mk('button', bt[0], 'padding:10px 14px'); b.type = 'button'; b.className
 });
 card.appendChild(act); host.appendChild(card);
 });
+}
+
+
+
+
+
+function _muMovedLine(v) {
+var mg = (v.meta && v.meta.merge) || {}, ids = {};
+(mg.children || []).forEach(function(c) { if (c && c.id) ids[c.id] = true; });
+(mg.made || []).forEach(function(c) { if (c) ids[c] = true; });
+var n = { photo: 0, rec: 0, reply: 0 };
+(entries || []).forEach(function(e) {
+if (!e || !ids[e.id]) return;
+if (e.photo_url || e.photo) n.photo++; else if (e.audio_url || e.audio || e.video_url) n.rec++; else n.reply++;
+});
+n.rec += (mg.voices || []).length;
+var parts = [];
+if (n.photo) parts.push(n.photo === 1 ? '1 photo' : n.photo + ' photos');
+if (n.rec) parts.push(n.rec === 1 ? '1 recording' : n.rec + ' recordings');
+if (n.reply) parts.push(n.reply === 1 ? '1 reply' : n.reply + ' replies');
+return parts.length ? 'Moved here: ' + parts.join(', ') : '';
+}
+function _muCard(v, i, mk) {
+var mg = (v.meta && v.meta.merge) || {};
+var card = mk('div', null, 'border:2px solid var(--sage);border-radius:10px;padding:12px 14px');
+card.appendChild(mk('div', '\uD83D\uDD17 ' + (v.note || 'Merged memory'), 'font-weight:700;word-break:break-word'));
+card.appendChild(mk('div', '#' + v.version_num + ' \u00b7 ' + _evWhen(v.created_at) + ' \u00b7 ' + _evWho(v), 'font-size:0.88rem;color:var(--text-light);margin-bottom:2px'));
+var moved = mg.undone_at ? '' : _muMovedLine(v);
+if (moved) card.appendChild(mk('div', moved, 'font-size:0.88rem;color:var(--text-light)'));
+if (mg.undone_at) card.appendChild(mk('div', 'This merge was undone on ' + _evWhen(mg.undone_at) + '.', 'font-size:0.88rem;color:var(--text-light)'));
+var act = mk('div', null, 'display:flex;gap:8px;flex-wrap:wrap;margin-top:6px');
+var view = mk('button', 'View', 'padding:10px 14px'); view.type = 'button'; view.className = 'ev-btn ev-btn-plain';
+view.addEventListener('click', function() { _evLook(i); }); act.appendChild(view);
+if (!mg.undone_at && (mg.originals || []).length) {
+var un = mk('button', 'Undo the merge', 'padding:10px 14px'); un.type = 'button'; un.className = 'ev-btn ev-btn-main';
+un.addEventListener('click', function() { _muConfirmUndo(v, act); }); act.appendChild(un);
+}
+card.appendChild(act);
+return card;
+}
+function _muConfirmUndo(v, act) {
+if (_ev.busy) return;
+var mg = (v.meta && v.meta.merge) || {};
+var titles = (mg.originals || []).map(function(o) { return o && o.title; });
+var first = titles[0] || 'Untitled memory';
+act.textContent = '';
+var mk = function(tag, txt, css) { var e = document.createElement(tag); if (txt != null) e.textContent = txt; if (css) e.style.cssText = css; return e; };
+act.appendChild(mk('div', 'Put ' + _muJoinTitles(titles) + ' back as they were?', 'flex:1 1 100%;font-size:0.9rem;font-weight:700;word-break:break-word'));
+act.appendChild(mk('div', 'Their words, their own earlier versions, photos, recordings and replies come back with them. Anything added here since the merge goes to \u201C' + first + '\u201D. This merged memory goes to Recently deleted, where you can undelete it for 30 days.', 'flex:1 1 100%;font-size:0.88rem;color:var(--text-light)'));
+var go = mk('button', 'Yes, undo the merge', 'padding:10px 14px'); go.type = 'button'; go.className = 'ev-btn ev-btn-main';
+var no = mk('button', 'No', 'padding:10px 14px'); no.type = 'button'; no.className = 'ev-btn ev-btn-plain';
+var msg = mk('div', null, 'flex:1 1 100%;font-size:0.85rem;color:var(--text-light)'); msg.setAttribute('role', 'status');
+go.addEventListener('click', function() { go.disabled = true; no.disabled = true; _muUndo(v, msg, titles).then(function(done) { if (!done) { go.disabled = false; no.disabled = false; } }); });
+no.addEventListener('click', function() { _evRenderList(); });
+act.appendChild(go); act.appendChild(no); act.appendChild(msg);
+try { no.focus(); } catch (e) {}
+}
+function _muUndoFailText(r) {
+if (r.kind === 'network' || !navigator.onLine) return 'There is no connection right now, so nothing was changed. Please try again when you are back online.';
+if (r.kind === 'missing') return 'Undo the merge needs an update to the database that is not on this server yet, so nothing was changed. The developer has been told.';
+if (/already been undone/.test(r.msg)) return 'This merge has already been undone. Close this and look in My Memories.';
+if (/merged again/.test(r.msg)) return 'This memory was merged into another memory since. Undo that merge first, from the other memory\u2019s Earlier versions, then come back here.';
+if (/no longer there/.test(r.msg)) return 'Some of the original memories were deleted since the merge (' + r.msg.replace(/^.*undone:\s*/, '') + '), so nothing was changed. You can undelete them from Recently deleted for 30 days, then try again.';
+if (/already back/.test(r.msg)) return 'These memories are already back in My Memories (' + r.msg.replace(/^.*already back:\s*/, '') + '), so nothing was changed.';
+if (/not there/.test(r.msg)) return 'This merged memory is in Recently deleted. Undelete it first, then try again.';
+if (/no longer available|no originals recorded/.test(r.msg)) return 'This merge cannot be undone because it did not keep a record of the original memories. Nothing was changed. The developer has been told.';
+return 'Undo the merge did not go through (' + r.msg.slice(0, 120) + '), so nothing was changed. Please try again.';
+}
+async function _muUndo(v, msg, titles) {
+var id = _ev.id;
+if (_ev.busy) return false;
+if (!navigator.onLine) { msg.textContent = 'There is no connection right now. Please try again when you are back online.'; return false; }
+if (_memEditEntryId === id) { msg.textContent = 'This memory is open in Add Memory. Tap Save and close there first, then undo the merge.'; return false; }
+_ev.busy = true; msg.textContent = 'Putting them back\u2026';
+try {
+var r = await _muRpc('life_entry_unmerge', { p_version_id: v.id });
+if (!r.ok && r.kind === 'network') { msg.textContent = _muUndoFailText(r); return false; }
+if (!r.ok) {
+var expected = /already been undone|merged again|no longer there|already back|not there/.test(r.msg) && r.kind === 'refused';
+logActivity('merge_undo_failed', JSON.stringify({ entry: id, version: v.id, kind: r.kind, status: r.status || null, msg: String(r.msg).slice(0, 160) }), expected ? 'warn' : 'error', 'MERGE');
+if (!expected) notifyDev('error', 'MERGE', 'life_entry_unmerge failed (' + (r.status || r.kind) + '): ' + String(r.msg).slice(0, 160));
+msg.textContent = _muUndoFailText(r);
+return false;
+}
+var d = r.data || {};
+logActivity('merge_undone', JSON.stringify({ entry: id, originals: (d.originals || []).length, moved_back: d.moved_back || 0, added_later: d.added_later || 0 }), 'info', 'MERGE');
+var back = (d.originals || []).map(function(o) { return o && o.title; });
+closeEntryVersions();
+await loadEntries();
+try { _refreshActivePanel(); } catch (e2) {}
+try { renderDashboard(); } catch (e3) {}
+toast('Done. ' + _muJoinTitles(back.length ? back : titles) + ' ' + ((back.length || titles.length) === 1 ? 'is' : 'are') + ' back in My Memories.', 6000);
+return true;
+} finally { _ev.busy = false; }
 }
 
 function _evConfirm(v, act) {
@@ -25114,7 +25369,7 @@ if (!currentUser) return;
 
 try {
 const res = await fetch(DB_URL + '?user_id=eq.' + currentUser.id + '&order=timestamp.desc', { headers: getAuthHeaders() });
-if (res.ok) entries = (await res.json()) || [];
+if (res.ok) entries = _withoutPutAway((await res.json()) || []);
 } catch(e) { dbgErr('REVIEW', e.message); notifyDev('error', 'REVIEW', String(e && e.message || e)); logActivity('review_error', String(e && e.message || e), 'error', 'REVIEW'); }
 
 
@@ -25555,6 +25810,7 @@ var poetryType    = _scStoryPendingPoetryType;
 var songStyle     = _scStoryPendingSongStyle;
 var songLength    = _scSongLength;
 var theme         = _scStoryPendingTheme;
+var voice         = _scStoryPendingVoice;
 
 
 
@@ -25567,7 +25823,7 @@ if (genBtn) genBtn.textContent = genLabel;
 _entriesHideStoryBar();
 showPanel('story', null, 3);
 
-await generateStory(fmt, scope, length, selectedTs, funny, comedyStyle, comedyInt, poetryType, songStyle, songLength, theme);
+await generateStory(fmt, scope, length, selectedTs, funny, comedyStyle, comedyInt, poetryType, songStyle, songLength, theme, voice);
 }
 
 
@@ -27961,12 +28217,59 @@ _dupPairs=_dupPairs.filter(_dupStillPair);
 }
 
 
-async function _dupArchiveEntry(id) {
-await fetch(DB_URL+'?id=eq.'+id+'&user_id=eq.'+currentUser.id, {
-method:'PATCH',
-headers:{...getAuthHeaders(),'Prefer':'return=minimal'},
-body:JSON.stringify({category:'_archived'})
-});
+
+
+
+
+async function _muRpc(name, body) {
+var res;
+try { res = await fetch(SUPABASE_URL + '/rest/v1/rpc/' + name, { method: 'POST', headers: Object.assign({}, getAuthHeaders(), { 'Content-Type': 'application/json' }), body: JSON.stringify(body || {}) }); }
+catch (e) {
+logActivity(name === 'life_entry_merge' ? 'merge_failed' : 'merge_undo_failed', JSON.stringify({ kind: 'network', msg: String(e && e.message || e).slice(0, 160) }), 'warn', 'MERGE');
+return { ok: false, kind: 'network', msg: String(e && e.message || e) };
+}
+var text = ''; try { text = await res.text(); } catch (e) {}
+var json = null; try { json = text ? JSON.parse(text) : null; } catch (e) {}
+if (res.ok) return { ok: true, data: json };
+var m = (json && (json.message || json.hint)) || text || ('HTTP ' + res.status);
+var missing = res.status === 404 || (json && json.code === 'PGRST202');
+return { ok: false, kind: missing ? 'missing' : 'refused', status: res.status, msg: String(m).replace(/^life_entry_(un)?merge:\s*/, '') };
+}
+function _muJoinTitles(list) {
+var t = (list || []).map(function(x) { return '\u201C' + (x || 'Untitled memory') + '\u201D'; });
+if (t.length <= 1) return t.join('');
+return t.slice(0, -1).join(', ') + ' and ' + t[t.length - 1];
+}
+function _muConfirmText(titles) {
+return 'Merge these ' + (titles.length === 2 ? 'two' : titles.length) + ' memories?\n\nWe will:\n' +
+'\u2022 Save the merged memory\n' +
+'\u2022 Put away ' + _muJoinTitles(titles) + '\n' +
+'\u2022 Move their photos, recordings and replies onto the merged memory\n\n' +
+'Changed your mind later? Open the merged memory, tap Earlier versions, then Undo the merge. ' +
+(titles.length === 2 ? 'Both memories come back' : 'They all come back') + ' as they were.';
+}
+
+function _muMergeFailText(r) {
+if (r.kind === 'network' || !navigator.onLine) return 'There is no connection right now, so nothing was merged. Please try again when you are back online.';
+if (r.kind === 'missing') return 'Merging needs an update to the database that is not on this server yet, so nothing was merged. The developer has been told.';
+if (/already been merged/.test(r.msg)) return 'One of these memories has already been merged into another one, so nothing was merged. Close this screen and open it again to see your memories as they are now.';
+if (/no longer there/.test(r.msg)) return 'One of these memories was deleted since this screen opened, so nothing was merged. Close this screen and open it again.';
+if (/no words/.test(r.msg)) return 'The merged memory has no words yet, so nothing was merged. Add the words first.';
+if (/too long/.test(r.msg)) return 'The merged memory is too long to save, so nothing was merged. Shorten it a little and try again.';
+return 'The merge did not go through (' + r.msg.slice(0, 120) + '), so nothing was changed. Please try again.';
+}
+async function _muMerge(ids, title, answer, tags, source) {
+var r = await _muRpc('life_entry_merge', { p_ids: ids, p_title: title || null, p_answer: answer, p_tags: tags || {}, p_source: source });
+if (r.ok) {
+var d = r.data || {};
+logActivity('memories_merged', JSON.stringify({ source: source, count: ids.length, merged: d.merged_id || null, moved: d.moved || 0, made: d.made || 0 }), 'info', 'MERGE');
+return { ok: true, data: d };
+}
+if (r.kind === 'network') return { ok: false, text: _muMergeFailText(r) };
+var lvl = (r.kind === 'missing' || r.kind === 'refused' && !/already been merged|no longer there|no words|too long/.test(r.msg)) ? 'error' : 'warn';
+logActivity('merge_failed', JSON.stringify({ source: source, count: ids.length, kind: r.kind, status: r.status || null, msg: String(r.msg).slice(0, 160) }), lvl, 'MERGE');
+if (lvl === 'error') notifyDev('error', 'MERGE', 'life_entry_merge failed (' + source + ', ' + (r.status || r.kind) + '): ' + String(r.msg).slice(0, 160));
+return { ok: false, text: _muMergeFailText(r) };
 }
 
 
@@ -27982,17 +28285,10 @@ var mergedTitle =(_dupMergedEdits.title ||'').trim();
 if (!mergedAnswer) { toast('Merged entry has no text \u2014 please add content first'); return; }
 var eA=(entries||[]).find(function(e){ return e.id===_dupActivePair.idA; });
 var eB=(entries||[]).find(function(e){ return e.id===_dupActivePair.idB; });
-if (!eA||!eB) return;
-if (!confirm(
-'Accept Merge will:\n\n' +
-'\u2022 Save the merged entry\n' +
-'\u2022 Archive "' + (eA.title||'Entry A') + '"\n' +
-'\u2022 Archive "' + (eB.title||'Entry B') + '"\n\n' +
-'Archived entries are not deleted and can be recovered. Continue?'
-)) return;
+if (!eA||!eB) { toast('One of these memories is no longer in your list. Close this screen and open it again.', 6000); return; }
+if (!confirm(_muConfirmText([eA.title||'Entry A', eB.title||'Entry B']))) return;
 var acceptBtn=document.getElementById('dupAcceptMergeBtn');
 if (acceptBtn) { acceptBtn.disabled=true; acceptBtn.textContent='Saving\u2026'; }
-try {
 var m=_dupMergedEdits;
 var allPeople=(m.people!==undefined)
 ? m.people.split(',').map(function(p){return p.trim();}).filter(Boolean)
@@ -28000,32 +28296,22 @@ var allPeople=(m.people!==undefined)
 eA.people?eA.people.split(',').map(function(p){return p.trim();}).filter(Boolean):[],
 eB.people?eB.people.split(',').map(function(p){return p.trim();}).filter(Boolean):[]
 ).filter(function(v,i,a){return a.indexOf(v)===i;});
-var res=await fetch(DB_URL, {
-method:'POST',
-headers:{...getAuthHeaders(),'Prefer':'return=minimal'},
-body:JSON.stringify({
-user_id:  currentUser.id,
-title:    mergedTitle||eA.title||eB.title||'Merged Memory',
-answer:   mergedAnswer,
+var tags={
 chapter:  m.chapter||eA.chapter||eB.chapter||null,
 era:      m.era||eA.era||eB.era||null,
 location: m.location||eA.location||eB.location||null,
-people:   allPeople.length?allPeople.join(','):null,
-category: 'consolidated'
-})
-});
-if (!res.ok) throw new Error(await res.text());
-await _dupArchiveEntry(eA.id);
-await _dupArchiveEntry(eB.id);
+people:   allPeople.length?allPeople.join(','):null
+};
+var r=await _muMerge([eA.id, eB.id], mergedTitle||eA.title||eB.title||'Merged Memory', mergedAnswer, tags, 'duplicates');
+if (!r.ok) {
+toast(r.text, 8000);
+if (acceptBtn) { acceptBtn.disabled=false; acceptBtn.textContent='\u2713 Accept Merge'; }
+return;
+}
 await loadEntries();
 renderDashboard();
 closeDuplicates();
-toast('\u2713 Merged entry saved. Both originals archived.');
-} catch(err) {
-dbgErr('DB', 'dupAcceptMerge failed:', err.message);
-toast('Error: '+(err.message||'unknown'));
-if (acceptBtn) { acceptBtn.disabled=false; acceptBtn.textContent='\u2713 Accept Merge'; }
-}
+toast('\u2713 Merged memory saved. To undo it, open the merged memory and tap Earlier versions.', 6000);
 }
 
 
@@ -28283,51 +28569,26 @@ const mergedTitle = document.getElementById('consolidateMergeTitle').value.trim(
 const mergedText  = document.getElementById('consolidateMergeText').value.trim();
 if (!mergedText) { toast('Please add some text before saving'); return; }
 const approveBtn = document.getElementById('consolidateApproveBtn');
-approveBtn.disabled = true;
-approveBtn.textContent = 'Saving…';
-
-try {
 
 const sourceEntries = _consolidateIncludedEntries();
-if (!sourceEntries.length) { toast('No entries included in merge'); approveBtn.disabled=false; approveBtn.textContent='✓ Save Merged Entry & Delete Originals'; return; }
+if (sourceEntries.length < 2) { toast('Choose at least two memories to merge.'); return; }
+if (!confirm(_muConfirmText(sourceEntries.map(e => e.title || 'Untitled memory')))) return;
+approveBtn.disabled = true;
+approveBtn.textContent = 'Saving…';
 const base = sourceEntries[0] || {};
 const allPeople = [...new Set(sourceEntries.flatMap(e => e.people ? e.people.split(',').map(p => p.trim()).filter(Boolean) : []))];
-
-const insertRes = await fetch(DB_URL, {
-method: 'POST',
-headers: { ...getAuthHeaders(), 'Prefer': 'return=minimal' },
-body: JSON.stringify({
-user_id:  currentUser.id,
-title:    mergedTitle || (base.title||'Merged Memory'),
-answer:   mergedText,
-chapter:  base.chapter  || null,
-era:      base.era      || null,
-location: base.location || null,
-people:   allPeople.length ? allPeople.join(',') : null,
-category: 'consolidated'
-})
-});
-if (!insertRes.ok) throw new Error(await insertRes.text());
-
-
-for (const id of sourceEntries.map(e=>e.id)) {
-await fetch(DB_URL+'?id=eq.'+id+'&user_id=eq.'+currentUser.id, {
-method: 'PATCH',
-headers: { ...getAuthHeaders(), 'Prefer': 'return=minimal' },
-body: JSON.stringify({ category: '_archived' })
-});
+const tags = { chapter: base.chapter || null, era: base.era || null, location: base.location || null, people: allPeople.length ? allPeople.join(',') : null };
+const r = await _muMerge(sourceEntries.map(e => e.id), mergedTitle || (base.title || 'Merged Memory'), mergedText, tags, 'consolidate');
+if (!r.ok) {
+toast(r.text, 8000);
+approveBtn.disabled = false;
+approveBtn.textContent = '✓ Save merged memory';
+return;
 }
-
 await loadEntries();
 renderDashboard();
 closeConsolidate();
-toast('✓ Entries merged and saved!');
-} catch(err) {
-dbgErr('DB', 'consolidateApprove failed:', err.message);
-toast('Error saving: ' + (err.message||'unknown'));
-approveBtn.disabled = false;
-approveBtn.textContent = '✓ Save Merged Entry & Delete Originals';
-}
+toast('✓ Merged memory saved. To undo it, open the merged memory and tap Earlier versions.', 6000);
 }
 
 function toggleEssentialsDrill() {
@@ -28400,7 +28661,7 @@ try {
 const res = await fetch(DB_URL + '?user_id=eq.' + currentUser.id + '&order=timestamp.desc', { headers: getAuthHeaders() });
 if (res.ok) {
 const data = await res.json();
-entries = data || [];
+entries = _withoutPutAway(data || []);
 dbg('TIMELINE', 'Reloaded', entries.length, 'entries from DB');
 } else {
 dbgErr('TIMELINE', 'DB reload failed:', res.status);
@@ -28646,7 +28907,7 @@ log.scrollTop = log.scrollHeight;
 function exportPDF() {
 if (!currentStory) return toast('Create a story first');
 logActivity('story_exported', null, 'info', 'APP');
-const name  = userProfile.name || 'My';
+const name  = (_storyIsOther() ? userProfile.subjectName : userProfile.name) || 'My';
 const title = currentStory.funny ? name + "'s Life Story (" + _storyEditionName(currentStory.comedyStyle) + ")" : name + "'s Life Story";
 const html  = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + title + '</title>'
 + '<style>body{font-family:Georgia,serif;max-width:600px;margin:40px auto;padding:0 40px;color:#2c2416;line-height:1.9;font-size:11pt}'
@@ -38356,6 +38617,7 @@ if (a) a.textContent = 'Read by an ' + ltVoiceAiLabel(_cachedStoryReaderVoiceId)
 
 async function loadVoicePrefs() {
 if (!currentUser) return;
+var _cvListLoaded = false, _cvListFailNote = '';
 try {
 var url = DB_SETTINGS_URL + '?user_id=eq.' + currentUser.id + '&key=in.(gethro_voice_id,story_reader_voice_id,gethro_look)';
 var res = await fetch(url, { headers: getAuthHeaders() });
@@ -38374,8 +38636,21 @@ if (GETHRO_LOOK_ORDER.indexOf(_lk) >= 0 && _lk !== _ltLookKey()) _ltSetLook(_lk,
 try {
 var cvUrl = SUPABASE_URL + '/rest/v1/life_custom_voices?user_id=eq.' + currentUser.id + '&order=created_at.asc';
 var cvRes = await fetch(cvUrl, { headers: getAuthHeaders() });
-if (cvRes.ok) _customVoices = await cvRes.json();
-} catch(e) { dbgWarn('VOICES', 'loadCustomVoices error:', e.message); logActivity('voices_warn', String(e && e.message || e), 'warn', 'VOICES'); }
+if (cvRes.ok) { var _cvj = await cvRes.json(); if (Array.isArray(_cvj)) { _customVoices = _cvj; _cvListLoaded = true; } else _cvListFailNote = 'the answer was not a list'; }
+else _cvListFailNote = 'status ' + cvRes.status;
+} catch(e) { _cvListFailNote = String(e && e.message || e); dbgWarn('VOICES', 'loadCustomVoices error:', e.message); logActivity('voices_warn', String(e && e.message || e), 'warn', 'VOICES'); }
+
+
+
+
+
+if (!_cvListLoaded) {
+[['gethro_voice_id', _cachedGethroVoiceId], ['story_reader_voice_id', _cachedStoryReaderVoiceId]].forEach(function(_kv) {
+if (_kv[1] && !_STOCK_VOICES.some(function(v) { return v.id === _kv[1]; })) {
+try { logActivity('voice_kept', 'Kept the saved ' + _kv[0] + ' (' + _kv[1] + '): your voices list did not load (' + (_cvListFailNote || 'no answer') + '), so it was not reset', 'warn', 'VOICES'); } catch (e2) {}
+}
+});
+}
 
 
 
@@ -38398,12 +38673,12 @@ if (_STOCK_VOICES.some(function(v) { return v.id === id; })) return true;
 if (_customVoices.some(function(cv) { return cv.voice_id === id; })) return true;
 return false;
 }
-if (!_isKnownVoiceId(_cachedGethroVoiceId)) {
+if (_cvListLoaded && !_isKnownVoiceId(_cachedGethroVoiceId)) {
 dbgWarn('VOICES', 'orphaned gethro_voice_id reset to default:', _cachedGethroVoiceId);
 _cachedGethroVoiceId = null;
 saveVoicePref('gethro_voice_id', null);
 }
-if (!_isKnownVoiceId(_cachedStoryReaderVoiceId)) {
+if (_cvListLoaded && !_isKnownVoiceId(_cachedStoryReaderVoiceId)) {
 dbgWarn('VOICES', 'orphaned story_reader_voice_id reset to default:', _cachedStoryReaderVoiceId);
 _cachedStoryReaderVoiceId = null;
 saveVoicePref('story_reader_voice_id', null);
