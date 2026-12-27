@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lifetold-version" content="v7.501">
+<meta name="lifetold-version" content="v7.502">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -6264,7 +6264,7 @@ Tap <strong style="color:white">Share</strong> &#11014; then <strong style="colo
 
 
 
-const APP_VERSION = 'v7.501';
+const APP_VERSION = 'v7.502';
 
 
 
@@ -7413,7 +7413,11 @@ console.error('[ACTIVITY] Insert rejected ' + res.status + ':', t);
 }).catch(function(err) {
 console.warn('[ACTIVITY] Insert failed:', err.message);
 _logOutboxPush(payload);
-notifyDev('error', 'ACTIVITY', 'logActivity insert failed: ' + err.message);
+
+
+var _lfState = '';
+try { _lfState = ' (row ' + String(action).slice(0, 40) + ', phone ' + (navigator.onLine === false ? 'offline' : 'online') + ', page ' + (document.visibilityState || '?') + '; kept on the phone and sent again with the next row)'; } catch (eLf) { _lfState = ''; }
+notifyDev('error', 'ACTIVITY', 'logActivity insert failed: ' + err.message + _lfState);
 });
 }
 
@@ -12392,11 +12396,11 @@ if (s && s.data && s.data.session) tok = s.data.session.access_token;
 } catch (e) { logActivity('tts_warn', 'prefetch session: ' + String(e && e.message || e), 'warn', 'TTS'); }
 var body = { text: text };
 if (voice) body.voice_id = voice;
-return fetch(_ttsUrlFor(voice), {
+return _ttsFetch(_ttsUrlFor(voice), {
 method: 'POST',
 headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_ANON, 'Authorization': 'Bearer ' + tok },
 body: JSON.stringify(body)
-});
+}, 'prefetch');
 })();
 p.catch(function() {});
 _vqPrefetch = { key: _vqPrefetchKey(text, voice), p: p };
@@ -12663,11 +12667,11 @@ dbg('TTS', 'fetching TTS_PROXY, freshToken=' + (freshToken ? 'ok' : 'NULL'));
 
 var ttsBody = { text: text };
 if (_cachedGethroVoiceId) ttsBody.voice_id = _cachedGethroVoiceId;
-var _ttsFresh = function() { return fetch(_ttsUrlFor(_cachedGethroVoiceId), {
+var _ttsFresh = function() { return _ttsFetch(_ttsUrlFor(_cachedGethroVoiceId), {
 method: 'POST',
 headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_ANON, 'Authorization': 'Bearer ' + freshToken },
 body: JSON.stringify(ttsBody)
-}); };
+}, 'gethro'); };
 
 var _ttsReq = function() {
 var pf = _vqTakePrefetch(text, _cachedGethroVoiceId);
@@ -12699,9 +12703,10 @@ if (res.status === 429 || (rlParsed && rlParsed.rate_limited)) {
 
 
 dbg('TTS', 'gethroSpeak rate-limited — falling back to speechSynthesis');
-logActivity('tts_fallback', 'rate limited (' + res.status + ') — using browser voice', 'warn', 'TTS');
+logActivity('tts_fallback', 'rate limited (' + res.status + (rlParsed && rlParsed.reason ? ', ' + rlParsed.reason : '') + '): the phone\u2019s own voice is the last resort for this reply', 'warn', 'TTS');
 _maybeShowTtsRateLimitToast(rlParsed);
-_gethroFallback(text, resolve, myGen, opts);
+
+_gethroFallback(text, resolve, myGen, opts, (_rlIsBusyReason(rlParsed) ? 'busy ' : 'rate_limited ') + ((rlParsed && rlParsed.reason) || res.status));
 return;
 }
 throw new Error('TTS_PROXY ' + res.status + ': ' + errBody.slice(0, 200));
@@ -12756,7 +12761,7 @@ var msg = decodeErr ? decodeErr.message || String(decodeErr) : 'decodeAudioData 
 dbg('TTS', 'decodeAudioData error:', msg);
 notifyDev('error', 'TTS', 'decodeAudioData failed: ' + msg);
 logActivity('tts_fallback', 'decodeAudioData failed: ' + msg + ' | type=' + _ttsCt + ' | bytes=' + _ttsBytes + ' | head=' + _ttsHead + ' | ctx=' + (ctx && ctx.state) + ' | rate=' + (ctx && ctx.sampleRate), 'error', 'TTS');
-_gethroAudio = null; _gethroFallback(text, resolve, myGen, opts); return;
+_gethroAudio = null; _gethroFallback(text, resolve, myGen, opts, 'decode_failed: ' + msg); return;
 }
 dbg('TTS', 'decodeAudioData ok, duration=' + decoded.duration.toFixed(1) + 's');
 
@@ -12783,30 +12788,52 @@ dbg('TTS', 'AudioContext source.start() called');
 dbg('TTS', 'TTS_PROXY error:', err.message);
 notifyDev('error', 'TTS', 'gethroSpeak error: ' + err.message);
 logActivity('tts_fallback', 'gethroSpeak error: ' + err.message, 'error', 'TTS');
-_gethroFallback(text, resolve, myGen, opts);
+_gethroFallback(text, resolve, myGen, opts, 'error: ' + err.message);
 }
 });
 }
-function _gethroFallback(text, resolve, myGen, opts) {
-dbg('TTS', '_gethroFallback called');
-if (!window.speechSynthesis) { dbg('TTS', 'speechSynthesis unavailable'); resolve(); return; }
 
+
+
+
+var _robotVoiceCount = 0;
+function _robotVoiceAlert(action, which, why, what, area) {
+_robotVoiceCount++;
+var uid8 = (currentUser && currentUser.id) ? String(currentUser.id).slice(0, 8) : 'signed-out';
+var d = 'robot voice #' + _robotVoiceCount + ' this visit, ' + which + ', uid=' + uid8 + ': the real voice failed (' + String(why || 'unknown').slice(0, 200) + '), ' + what;
+logActivity(action, d, 'error', area);
+notifyDev('error', area, d);
+}
+function _gethroFallback(text, resolve, myGen, opts, why) {
+why = String(why || 'unknown');
+if (myGen !== undefined && myGen !== _gethroSpeakGen) { dbg('TTS', 'fallback superseded, gen=' + myGen); resolve(); return; }
+var limited = /^rate_limited/.test(why);
+if (!limited && !(opts && opts._voiceRetry)) {
+logActivity('tts_retry', why.slice(0, 200) + ': asking for Gethro\u2019s voice once more in 1.5 s', 'warn', 'TTS');
+setTimeout(function() {
+if (myGen !== _gethroSpeakGen) { resolve(); return; }
+gethroSpeak(text, Object.assign({}, opts || {}, { _voiceRetry: true })).then(resolve, resolve);
+}, 1500);
+return;
+}
+if (!window.speechSynthesis) {
+_robotVoiceAlert('tts_no_voice', 'Gethro', why + (limited ? '' : ', also after one more try'), 'and the phone has no voice of its own either, so this reply is text only', 'TTS');
+gethroSetSpeaking(false); _vqOnStart(opts, 'text_only'); resolve(); return;
+}
+_robotVoiceAlert('tts_browser_voice', 'Gethro', why + (limited ? '' : ', also after one more try'), 'so the phone\u2019s own voice spoke this reply', 'TTS');
+var spoken = false;
 function _speak() {
+if (spoken) return; spoken = true;
 
-
-
-
-
-
-
-if (myGen !== undefined && myGen !== _gethroSpeakGen) { dbg('TTS', 'fallback speak superseded — discarding, gen=' + myGen); resolve(); return; }
-var voices = speechSynthesis.getVoices();
-dbg('TTS', '_speak voices=' + voices.length);
+if (myGen !== undefined && myGen !== _gethroSpeakGen) { dbg('TTS', 'fallback speak superseded, discarding, gen=' + myGen); resolve(); return; }
 speechSynthesis.cancel();
 var utt = new SpeechSynthesisUtterance(text);
 utt.lang = 'en-AU'; utt.rate = 0.92 * _vqRateValue(); utt.pitch = 1.0;
-utt.onend = function() { dbg('TTS', 'fallback onend ok'); gethroSetSpeaking(false); resolve(); };
-utt.onerror = function(e) { dbg('TTS', 'fallback onerror:', e.error); gethroSetSpeaking(false); resolve(); };
+utt.onend = function() { gethroSetSpeaking(false); resolve(); };
+utt.onerror = function(e) {
+logActivity('tts_browser_voice_failed', String(e && e.error || 'unknown') + ': the phone\u2019s own voice failed too, the reply stays as text', 'warn', 'TTS');
+gethroSetSpeaking(false); resolve();
+};
 speechSynthesis.speak(utt);
 gethroSetSpeaking(true);
 _vqOnStart(opts, 'browser');
@@ -21126,7 +21153,23 @@ playBtn.style.opacity = enabledCount > 0 ? '1' : '0.4';
 
 
 
-function _abSpeak(text) {
+
+function _abBrowserSpeak(text, resolve, why) {
+if (_abPlayer.stopFlag) { _abSwell(); resolve(); return; }
+if (!window.speechSynthesis) {
+_robotVoiceAlert('story_voice_unavailable', 'story reader', why, 'and the phone has no voice of its own either, so this part was skipped', 'AUDIOBOOK');
+_abSwell(); resolve(); return;
+}
+_robotVoiceAlert('story_voice_browser', 'story reader', why, 'so the phone\u2019s own voice read this part', 'AUDIOBOOK');
+var utt = new SpeechSynthesisUtterance(text);
+utt.onend  = function() { _abSwell(); resolve(); };
+utt.onerror = function(e) {
+logActivity('story_voice_browser_failed', String(e && e.error || 'unknown') + ': the phone\u2019s own voice failed too', 'warn', 'AUDIOBOOK');
+_abSwell(); resolve();
+};
+window.speechSynthesis.speak(utt);
+}
+function _abSpeak(text, _voiceTry) {
 return new Promise(function(resolve) {
 if (_abPlayer.stopFlag) { resolve(); return; }
 if (!text || !text.trim()) { resolve(); return; }
@@ -21142,12 +21185,12 @@ if (sess && sess.data && sess.data.session) freshToken = sess.data.session.acces
 
 var abBody = { text: text };
 if (_cachedStoryReaderVoiceId) abBody.voice_id = _cachedStoryReaderVoiceId;
-return fetch(_ttsUrlFor(_cachedStoryReaderVoiceId), {
+return _ttsFetch(_ttsUrlFor(_cachedStoryReaderVoiceId), {
 method: 'POST',
 headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_ANON, 'Authorization': 'Bearer ' + freshToken },
 body: JSON.stringify(abBody),
 signal: controller ? controller.signal : undefined
-});
+}, 'story_reader');
 }).then(function(res) {
 if (res.status === 429) {
 return res.text().then(function(t) {
@@ -21205,21 +21248,27 @@ resolve();
 }).catch(function(err) {
 _abPlayer.fetchAbort = null;
 if (err && (err.name === 'AbortError' || _abPlayer.stopFlag)) { _abSwell(); resolve(); return; }
-if (err && err.__rateLimited) {
-dbg('AUDIOBOOK', '_abSpeak rate-limited — falling back to speechSynthesis');
-_maybeShowTtsRateLimitToast(err.parsed);
-} else {
-dbgErr('AUDIOBOOK', '_abSpeak error: ' + (err && err.message));
-}
 
-if (window.speechSynthesis) {
-var utt = new SpeechSynthesisUtterance(text);
-utt.onend  = function() { _abSwell(); resolve(); };
-utt.onerror= function() { _abSwell(); resolve(); };
-window.speechSynthesis.speak(utt);
-} else {
-_abSwell(); resolve();
+
+
+var _abBusy = !!(err && err.__rateLimited && _rlIsBusyReason(err.parsed));
+if (err && err.__rateLimited && !_abBusy) {
+_maybeShowTtsRateLimitToast(err.parsed);
+_abBrowserSpeak(text, resolve, 'rate limited (' + ((err.parsed && err.parsed.reason) || '429') + ')');
+return;
 }
+if (!_abBusy) dbgErr('AUDIOBOOK', '_abSpeak error: ' + (err && err.message));
+var _abWait = _abBusy ? Math.min(Math.max(Number(err.parsed && err.parsed.retry_after_s) || 2, 1.5), 6) : 1.5;
+var _abWhy = _abBusy ? 'busy (' + err.parsed.reason + ')' : String(err && err.message || err).slice(0, 200);
+if (!_voiceTry) {
+logActivity('story_voice_retry', _abWhy + ': asking for the story voice once more in ' + _abWait + ' s', _abBusy ? 'info' : 'warn', 'AUDIOBOOK');
+setTimeout(function() {
+if (_abPlayer.stopFlag) { _abSwell(); resolve(); return; }
+_abSpeak(text, 1).then(resolve, resolve);
+}, _abWait * 1000);
+return;
+}
+_abBrowserSpeak(text, resolve, _abWhy + ' (also after one more try)');
 });
 });
 }
@@ -38599,6 +38648,29 @@ return _customVoices.some(function(cv) { return cv.voice_id === voiceId; });
 function _ttsUrlFor(voiceId) {
 return _isCustomVoiceId(voiceId) ? INWORLD_TTS_PROXY_URL : TTS_PROXY_URL;
 }
+var _ttsHcToldAt = 0;
+async function _ttsFetch(url, init, why) {
+var res = await fetch(url, init);
+if (res.status !== 429) return res;
+var pk = null;
+try { pk = await res.clone().json(); } catch (eJ) { return res; }
+if (!pk || pk.reason !== 'human_check') return res;
+logActivity('tts_human_check', why + ': the voice needs the quick check first, running it and asking once more', 'info', 'TTS');
+var ok = false;
+try { ok = await _ltHumanCheck(true, 'tts_' + why); }
+catch (eH) { _ltHcLastError = _ltHcLastError || String(eH && eH.message || eH); ok = false; logActivity('tts_human_check_threw', why + ': ' + String(eH && eH.message || eH).slice(0, 200), 'warn', 'TTS'); }
+if (!ok) {
+logActivity('tts_human_check_failed', why + ': ' + (_ltHcLastError || 'the check did not pass') + ' (the browser voice was used)', 'warn', 'TTS');
+_ttsHcToldAt = Date.now();
+toast((_ltHcLastError || 'The security check didn\u2019t go through.') + ' Until then the phone\u2019s own voice is used.', 7000);
+return res;
+}
+if (init && init.signal && init.signal.aborted) return res;
+var res2 = await fetch(url, init);
+if (res2.ok) logActivity('tts_human_check_done', why + ': the voice works again after the check', 'info', 'TTS');
+else logActivity('tts_human_check_still_refused', why + ': HTTP ' + res2.status + ' after the check passed', 'warn', 'TTS');
+return res2;
+}
 
 function ltVoiceAiLabel(voiceId) {
 if (voiceId && _isCustomVoiceId(voiceId)) {
@@ -38782,11 +38854,11 @@ if (sess?.data?.session) freshToken = sess.data.session.access_token;
 } catch(e) {}
 var body = { text: _voicePreviewText() };
 if (voiceId) body.voice_id = voiceId;
-var res = await fetch(_ttsUrlFor(voiceId), {
+var res = await _ttsFetch(_ttsUrlFor(voiceId), {
 method: 'POST',
 headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_ANON, 'Authorization': 'Bearer ' + freshToken },
 body: JSON.stringify(body)
-});
+}, 'preview');
 if (res.status === 429) {
 var rlText = await res.text();
 var rlParsed = null;
@@ -39544,7 +39616,7 @@ var card = _ltHcCard(false);
 var box = document.getElementById('ltHumanCheckBox');
 box.innerHTML = '';
 card.style.display = 'block'; card.style.visibility = 'hidden';
-var done = false, wid = null;
+var done = false, wid = null, retried = false;
 var finish = function(fn, v) {
 if (done) return; done = true;
 clearTimeout(limit);
@@ -39560,7 +39632,18 @@ action: 'gethro',
 appearance: 'interaction-only',
 theme: 'auto',
 callback: function(token) { finish(resolve, token); },
-'error-callback': function(code) { finish(reject, new Error('cloudflare_error_' + String(code || 'unknown'))); return true; },
+
+
+'error-callback': function(code) {
+var c = String(code || 'unknown');
+if (!retried && /^(300|600)/.test(c) && wid !== null) {
+retried = true;
+logActivity('human_check_widget_retry', 'cloudflare_error_' + c + ': running the check once more', 'info', 'HUMAN_CHECK');
+try { window.turnstile.reset(wid); return true; }
+catch (eRs) { logActivity('human_check_widget_reset_failed', String(eRs && eRs.message || eRs), 'warn', 'HUMAN_CHECK'); }
+}
+finish(reject, new Error('cloudflare_error_' + c + (retried ? ' (also after one more go)' : ''))); return true;
+},
 'expired-callback': function() { finish(reject, new Error('token_expired')); },
 'timeout-callback': function() { finish(reject, new Error('tap_timed_out')); },
 'before-interactive-callback': function() {
@@ -39707,6 +39790,7 @@ var premium = (opts.tier === 'premium') || (opts.tier == null && isPremium());
 var rl = _rlReasonText(opts);
 var timeHint = rl.timeHint;
 if (rl.human) {
+if (_ttsHcToldAt && Date.now() - _ttsHcToldAt < 15000) return;
 _ltHumanCheck(true, 'panel_' + context).then(function(ok) { toast(ok ? 'Thanks, that\u2019s done. Please try again now.' : (_ltHcLastError || 'The security check didn\u2019t go through. Please try again.'), 6000); });
 return;
 }
