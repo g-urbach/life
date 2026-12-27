@@ -96,6 +96,10 @@
     if (a) openFaq(a.getAttribute('href').slice(1));
   });
   if (/^#lt-faq-[\w-]+$/.test(window.location.hash)) openFaq(window.location.hash.slice(1));
+  // GROK-FIX-02 UX-24: also when the address changes on an open page (a question address typed or pasted in, or Back)
+  window.addEventListener('hashchange', function () {
+    if (/^#lt-faq-[\w-]+$/.test(window.location.hash)) { var id = window.location.hash.slice(1); openFaq(id); var d = $(id); if (d && d.scrollIntoView) d.scrollIntoView(); }
+  });
 
   // ── Footer ──
   var y = $('landingYear'); if (y) y.textContent = String(new Date().getFullYear());
