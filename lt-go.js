@@ -27,6 +27,23 @@
     }
   } catch (e) { /* carry on: the page still works on this address, except Google sign-in, which says so */ }
   try { d.setAttribute('data-theme', localStorage.getItem('life_theme') || 'light'); } catch (e) { d.setAttribute('data-theme', 'light'); }
+  // LP0-09a (2026-12-30, developer: Group C "action all"): where this person first came from, kept once on this device and never
+  // overwritten (key lt_first_source, the same shape the app writes), so the app's sign_up row can say it. Only that a share or
+  // gift link was used is kept, never the token or code.
+  try {
+    if (!localStorage.getItem('lt_first_source')) {
+      var fsp = new URLSearchParams(window.location.search || ''), fref = document.referrer || '', frh = '';
+      try { frh = fref ? new URL(fref).hostname : ''; } catch (eR) { frh = ''; }
+      if (frh === window.location.hostname) frh = '';
+      var fcut = function (v) { return v ? String(v).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 40) : ''; };
+      localStorage.setItem('lt_first_source', JSON.stringify({
+        s: fcut(fsp.get('utm_source')), m: fcut(fsp.get('utm_medium')), c: fcut(fsp.get('utm_campaign')), ref: fcut(fsp.get('ref')), rh: fcut(frh),
+        via: fsp.has('share') ? 'share' : (fsp.has('gift') ? 'gift' : 'none'),
+        android: fsp.get('source') === 'twa' || /^android-app:\/\/app\.lifetold/.test(fref),
+        d: new Date().toISOString().slice(0, 10)
+      }));
+    }
+  } catch (eF) { /* no storage or an old browser: the app notes it on its own first visit, or the row says source unknown */ }
   var go = false;
   try {
     var l = window.location, q = l.search || '', h = l.hash || '';
