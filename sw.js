@@ -34,8 +34,17 @@
 //  2. Install also keeps the landing page and its scripts, so the installed app (start address /) opens offline too:
 //     / comes from the cache, /lt-go.js sends a signed-in person on to /app/, which comes from the cache.
 //  3. CACHE_NAME bumped to v8 so activate() deletes v7, whose copy of / is the whole old app.
+//
+// SW-SHELL-01 (2026-12-31, developer: "Build all three"): on 29 Dec at 10:31 the Android app opened v7.498, days out of date, while
+// v7.510 was live. Only addresses with nothing after ? are stored, and the Android app always opens /?source=twa&shell=2, which goes
+// on to /app/?source=twa&shell=2. So the stored /app/ was only ever written when this file was installed, and every time the phone
+// fell back to the stored copy (no network for a moment, or a network slower than NET_TIMEOUT_MS) it opened that old version.
+//  1. A good page load of / or /app/ with words after ? (status 200, from this site, not redirected, HTML) now also refreshes the
+//     stored plain / or /app/. Only the page itself is stored, under the plain address: the words after ? (share and gift codes)
+//     are never kept, so SW-01 (2) still holds.
+//  2. CACHE_NAME bumped to v9 so activate() deletes v8 and its old copy of /app/; install stores the version that is live then.
 
-const CACHE_NAME     = 'lifetold-v8';
+const CACHE_NAME     = 'lifetold-v9';   // SW-SHELL-01
 const SHELL_URL      = '/app/';
 const PRECACHE       = [SHELL_URL, '/', '/lt-go.js', '/lt-signin.js', '/landing.js'];   // LANDING-SPLIT-01
 const NET_TIMEOUT_MS = 4000;
@@ -90,6 +99,8 @@ self.addEventListener('fetch', function(event) {
   if (sp.has('code') || sp.has('error') || sp.has('error_description')) return;
 
   var cacheable = !reqUrl.search;   // SW-01 (2): only URLs with no query string are cached
+  // SW-SHELL-01: a page load of / or /app/ with words after ? refreshes the stored plain page (never the words after ?)
+  var plainKey = (!cacheable && req.mode === 'navigate' && (reqUrl.pathname === '/' || reqUrl.pathname === SHELL_URL)) ? reqUrl.pathname : null;
 
   // Fallback copy for this request, if we have one (navigations fall back to the shell)
   function cachedCopy() {
@@ -107,6 +118,12 @@ self.addEventListener('fetch', function(event) {
       var responseClone = response.clone();
       caches.open(CACHE_NAME).then(function(cache) {
         cache.put(req, responseClone);
+      });
+    } else if (plainKey && response && response.status === 200 && response.type === 'basic' && !response.redirected &&
+               /text\/html/i.test(response.headers.get('content-type') || '')) {
+      var plainClone = response.clone();
+      caches.open(CACHE_NAME).then(function(cache) {
+        cache.put(plainKey, plainClone);
       });
     }
     return response;
