@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en-AU">
 <head>
 <meta charset="UTF-8">
-<meta name="lifetold-version" content="v7.515">
+<meta name="lifetold-version" content="v7.516">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -1685,6 +1685,12 @@ border-bottom: 1px solid var(--border);
 
 
 
+.story-lib-read .story-photo { float: none; max-width: min(100%, 420px); margin: 14px auto 18px; }
+.story-lib-read img { max-width: 100%; height: auto; }
+.story-lib-read { overflow-wrap: anywhere; min-width: 0; }
+
+
+
 
 
 
@@ -3124,6 +3130,12 @@ html.agp-docked #panel-memories div:has(> #memMicBtn) { display: none; }
 .mem-quote-layer { position: absolute; z-index: 1; pointer-events: none; overflow: hidden; box-sizing: border-box; white-space: pre-wrap;
 overflow-wrap: break-word; word-wrap: break-word; color: transparent; border: none; margin: 0; }
 .mem-quote-mark { color: transparent; background: rgba(201,169,110,0.34); border-radius: 3px; box-shadow: 0 0 0 2px rgba(201,169,110,0.34); }
+
+html.agp-dock .mem-new-mark { color: transparent; background: rgba(201,169,110,0.16); border-radius: 2px; box-shadow: inset 0 -2px 0 rgba(201,169,110,0.55); }
+html.agp-dock .agp-wrote { display: inline-block; margin: 6px 0 0; padding: 2px 0; border: none; background: none; cursor: pointer;
+font-family: 'Lato', sans-serif; font-size: 0.74rem; font-weight: 700; color: var(--gold-dark); text-decoration: underline; text-underline-offset: 2px; }
+html.agp-dock .agp-wrote::before { content: '\270E  '; text-decoration: none; }
+html.agp-dock .agp-wrote:focus-visible { outline: 3px solid var(--gold-dark); outline-offset: 2px; }
 }
 .agp-hdr-btns { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .agp-who { background: none; border: none; padding: 2px 4px 2px 0; margin: 0; cursor: pointer; text-align: left; color: inherit; border-radius: 12px; flex: 1; min-width: 0; min-height: 44px; }
@@ -3450,8 +3462,12 @@ background: var(--bg);
 .bbo-table-wrap {
 flex: 1;
 overflow-y: auto;
+overflow-x: hidden;
 -webkit-overflow-scrolling: touch;
 }
+
+
+@media (max-width: 700px) { #bulkBookOverlay .bbo-table-wrap { padding-bottom: 150px; } #bulkBookOverlay .bbo-input { min-width: 0 !important; } }
 .bbo-table {
 width: 100%;
 border-collapse: collapse;
@@ -6368,7 +6384,7 @@ Tap <strong style="color:white">Share</strong> &#11014; then <strong style="colo
 
 
 
-const APP_VERSION = 'v7.515';
+const APP_VERSION = 'v7.516';
 
 
 
@@ -7634,6 +7650,7 @@ all[entryId] = { fields: Object.assign({}, had && had.fields, fields), before: s
 if (!_heldWrite(all)) return false;
 if (e) Object.keys(fields).forEach(function(f) { e[f] = fields[f]; });
 logActivity('held_edit_kept', (kind || 'edit') + ' ' + String(entryId).slice(0, 8) + ', fields ' + Object.keys(fields).join(','), 'info', 'MEM');
+try { if (typeof _heldRetryLater === 'function') _heldRetryLater(1); } catch (eR) {}
 return true;
 }
 var HELD_OFFLINE_TEXT = 'You\u2019re offline, so I\u2019ve kept your change on this device. It will save by itself when you\u2019re back online.';
@@ -7689,6 +7706,16 @@ if (!g.ok) { if (isLater(g.status)) later(id, g.status); else refused(id, g.stat
 var rows = await g.json(), srv = rows && rows[0];
 if (!srv) { gone.push(_heldName(h)); delete all[id]; logActivity('held_edit_gone', String(id).slice(0, 8) + ': the memory is no longer there; kept change dropped', 'info', 'MEM'); continue; }
 
+
+var _n = function(v) { return (v === null || v === undefined) ? '' : String(v); };
+if (Object.keys(h.fields).every(function(f) { return _n(srv[f]) === _n(h.fields[f]); })) {
+sent++; delete all[id];
+var ce0 = (entries || []).find(function(x) { return x.id === id; });
+if (ce0 && srv.updated_at) ce0.updated_at = srv.updated_at;
+logActivity('held_edit_already_saved', String(id).slice(0, 8) + ': the kept change is already on the memory (sent by another tab or an earlier save)', 'info', 'MEM');
+continue;
+}
+
 var base = h.before ? (h.before.updated_at || null) : undefined;
 var same = base !== undefined && ((srv.updated_at || null) === base || _heldSameContent(srv, h.before));
 if (!same) {
@@ -7715,6 +7742,7 @@ continue;
 sent++; delete all[id];
 var ce = (entries || []).find(function(x) { return x.id === id; });
 if (ce && back && back[0] && back[0].updated_at) ce.updated_at = back[0].updated_at;
+if ('people' in h.fields) _mpLinkEntryToPeople(id, h.fields.people || '');
 if ('chapter' in h.fields) { try { await _photosFollow(id, h.fields.chapter, 'held', h.before ? (h.before.chapter || null) : undefined); } catch (eF) { logActivity('photos_follow_failed', String(eF && eF.message || eF).slice(0, 120), 'warn', 'BULK'); } }
 } else if (isLater(res.status)) later(id, res.status);
 else refused(id, res.status, 'save');
@@ -7725,21 +7753,40 @@ else logActivity('held_edit_retry_later', String(id).slice(0, 8) + ': ' + String
 }
 }
 _heldWrite(all);
+if (typeof _heldRetryLater === 'function') _heldRetryLater(kept);
 var dn = dropped + newer.length + gone.length;
 if (sent || dn) logActivity('held_edit_flush', (why || '') + ': ' + sent + ' sent, ' + kept + ' kept, ' + newer.length + ' saved again since (dropped), ' + gone.length + ' gone, ' + dropped + ' refused', dropped ? 'warn' : 'info', 'MEM');
-if (sent) toast(sent === 1 ? 'You\u2019re back online, and your change has been saved \u2713' : 'You\u2019re back online, and your ' + sent + ' changes have been saved \u2713', 5000);
+
+
+var _hm = [], _hd = 0, _hadd = function(m, d) { _hm.push(m); if (d > _hd) _hd = d; };
+if (sent) _hadd(sent === 1 ? 'You\u2019re back online, and your change has been saved \u2713' : 'You\u2019re back online, and your ' + sent + ' changes have been saved \u2713', 5000);
 var q = function(t) { return t ? '\u201c' + t + '\u201d' : 'a memory'; };
-if (newer.length === 1) toast('The change you made offline to ' + q(newer[0]) + ' wasn\u2019t used, because that memory was saved again after the connection dropped. The newer version is kept.', 8000);
-else if (newer.length > 1) toast(newer.length + ' changes you made offline weren\u2019t used, because those memories were saved again after the connection dropped. The newer versions are kept.', 8000);
-if (gone.length === 1) toast('The change you made offline to ' + q(gone[0]) + ' couldn\u2019t be saved, because that memory is no longer there.', 7000);
-else if (gone.length > 1) toast(gone.length + ' changes you made offline couldn\u2019t be saved, because those memories are no longer there.', 7000);
-if (dropped) toast(dropped === 1 ? 'One change you made offline couldn\u2019t be saved, because LifeTold refused it. It has been reported.' : dropped + ' changes you made offline couldn\u2019t be saved, because LifeTold refused them. They have been reported.', 7000);
+if (newer.length === 1) _hadd('The change you made offline to ' + q(newer[0]) + ' wasn\u2019t used, because that memory was saved again after the connection dropped. The newer version is kept.', 8000);
+else if (newer.length > 1) _hadd(newer.length + ' changes you made offline weren\u2019t used, because those memories were saved again after the connection dropped. The newer versions are kept.', 8000);
+if (gone.length === 1) _hadd('The change you made offline to ' + q(gone[0]) + ' couldn\u2019t be saved, because that memory is no longer there.', 7000);
+else if (gone.length > 1) _hadd(gone.length + ' changes you made offline couldn\u2019t be saved, because those memories are no longer there.', 7000);
+if (dropped) _hadd(dropped === 1 ? 'One change you made offline couldn\u2019t be saved, because LifeTold refused it. It has been reported.' : dropped + ' changes you made offline couldn\u2019t be saved, because LifeTold refused them. They have been reported.', 7000);
+if (_hm.length) toast(_hm.join(' '), _hm.length > 1 ? Math.max(_hd, 9000) : _hd);
 if (dn) {
 try { await loadEntries(); _refreshActivePanel(); } catch (eR) { logActivity('held_edit_reload_failed', String(eR && eR.message || eR).slice(0, 120), 'warn', 'MEM'); }
 }
 } finally { _heldFlushing = false; }
 }
 window.addEventListener('online', function() { setTimeout(function() { _heldFlush('online'); }, 1500); });
+
+
+
+
+var _heldRetryTimer = null, _heldRetryCount = 0;
+function _heldRetryLater(kept) {
+if (_heldRetryTimer) { clearTimeout(_heldRetryTimer); _heldRetryTimer = null; }
+if (!kept || !Object.keys(_heldRead()).length) { _heldRetryCount = 0; return; }
+if (_heldRetryCount >= 90) { logActivity('held_edit_retry_stopped', kept + ' change(s) still kept after ' + _heldRetryCount + ' tries; they send when the page opens again', 'warn', 'MEM'); _heldRetryCount = 0; return; }
+_heldRetryCount++;
+_heldRetryTimer = setTimeout(function() { _heldRetryTimer = null; _heldFlush('retry'); }, 20000);
+}
+document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'visible' && Object.keys(_heldRead()).length) setTimeout(function() { _heldFlush('shown'); }, 800); });
+window.addEventListener('focus', function() { if (Object.keys(_heldRead()).length) setTimeout(function() { _heldFlush('focus'); }, 800); });
 
 
 
@@ -11499,6 +11546,7 @@ await loadEntries();
 _ltStartDone('ready');
 await loadBookSettings();
 await loadFeatureUsage();
+loadAppContent();
 await loadMilestones();
 await loadEmailPrefs();
 await agpLoadRecentTopics();
@@ -14462,7 +14510,8 @@ var _memDoneInFlight = null, _memDoneSlowTimer = null;
 
 function _memDoneTiming(outcome, tm) {
 logActivity('save_close_timing', JSON.stringify({ outcome: outcome, total_ms: Date.now() - tm.t0, voice_waited: tm.voiceWaited, voice_wait_ms: tm.voice,
-mic_was_on: tm.micOn, flush_ms: tm.flush, save_ms: tm.save, words: tm.words, types: tm.types, turns: tm.turns, online: navigator.onLine }), 'info', 'MEM');
+mic_was_on: tm.micOn, flush_ms: tm.flush, save_ms: tm.save, reset_ms: tm.reset || 0, after_ms: tm.after || 0,
+words: tm.words, chars: tm.chars || 0, types: tm.types, turns: tm.turns, online: navigator.onLine }), 'info', 'MEM');
 }
 function _memDoneUi(on) {
 if (_memDoneSlowTimer) { clearTimeout(_memDoneSlowTimer); _memDoneSlowTimer = null; }
@@ -14483,16 +14532,71 @@ if (_memDoneInFlight) {
 if (!agpConversationIdToCommit) return _memDoneInFlight;
 try { await _memDoneInFlight; } catch (e) { logActivity('save_close_join_failed', String(e && e.message || e), 'warn', 'MEM'); }
 }
+var _fwWords = (((document.getElementById('memAnswer') || {}).value || '').split(/\s+/).filter(Boolean).length);
+_freezeWatchStart('save_close', { words: _fwWords, photos: recPhotos.length, gethro: !!agpConversationIdToCommit });
 var p = _memDoneRun(agpConversationIdToCommit);
 _memDoneInFlight = p;
 _memDoneUi(true);
 try { return await p; }
 finally {
 if (_memDoneInFlight === p) _memDoneInFlight = null; _memDoneUi(false);
+_freezeWatchFinish('done');
 try { _vaLcLateSettle(_memDoneLate, _memDoneSaved); } catch (eL) { logActivity('va_lc_warn', 'late settle: ' + String(eL && eL.message || eL), 'warn', 'VA_LC'); }
 _memDoneLate = null; _memDoneSaved = null;
 try { _vcPause('save_close'); } catch (eV) { logActivity('app_update_warn', 'save and close pause: ' + String(eV && eV.message || eV).slice(0, 120), 'warn', 'APP'); }
 }
+}
+
+
+
+
+
+var _freezeWatchOn = null;
+function _freezeWatchStart(what, facts) {
+if (_freezeWatchOn) return _freezeWatchOn;
+var w = { what: what, facts: facts || {}, t0: Date.now(), last: Date.now(), maxGap: 0, maxGapAt: 0, gapsOver1s: 0, lt: 0, ltMs: 0, ltMax: 0, ltMaxAt: 0, endAt: 0, timer: null, obs: null };
+var beat = function() {
+var now = Date.now(), gap = now - w.last - 250;
+if (gap > w.maxGap) { w.maxGap = gap; w.maxGapAt = w.last - w.t0; }
+if (gap > 1000) w.gapsOver1s++;
+w.last = now;
+if (w.endAt && now >= w.endAt) { _freezeWatchEnd(w); return; }
+w.timer = setTimeout(beat, 250);
+};
+w.timer = setTimeout(beat, 250);
+try {
+if (typeof PerformanceObserver === 'function' && PerformanceObserver.supportedEntryTypes && PerformanceObserver.supportedEntryTypes.indexOf('longtask') !== -1) {
+w.obs = new PerformanceObserver(function(list) {
+list.getEntries().forEach(function(en) {
+w.lt++; w.ltMs += en.duration;
+if (en.duration > w.ltMax) { w.ltMax = en.duration; w.ltMaxAt = Math.round(performance.timeOrigin + en.startTime - w.t0); }
+});
+});
+w.obs.observe({ entryTypes: ['longtask'] });
+}
+} catch (eO) { logActivity('ui_freeze_watch_failed', 'long-task observer: ' + String(eO && eO.message || eO).slice(0, 120), 'info', 'MEM'); }
+_freezeWatchOn = w;
+return w;
+}
+
+function _freezeWatchFinish(outcome, facts) {
+var w = _freezeWatchOn;
+if (!w || w.endAt) return;
+w.outcome = outcome; w.doneAt = Date.now() - w.t0;
+if (facts) Object.keys(facts).forEach(function(k) { w.facts[k] = facts[k]; });
+w.endAt = Date.now() + 30000;
+}
+function _freezeWatchEnd(w) {
+if (w.timer) clearTimeout(w.timer);
+try { if (w.obs) w.obs.disconnect(); } catch (eD) { logActivity('ui_freeze_watch_failed', 'long-task observer stop: ' + String(eD && eD.message || eD).slice(0, 120), 'info', 'MEM'); }
+if (_freezeWatchOn === w) _freezeWatchOn = null;
+var row = { what: w.what, outcome: w.outcome || '', save_done_ms: w.doneAt || 0, watched_ms: Date.now() - w.t0, max_stall_ms: Math.round(w.maxGap),
+max_stall_at_ms: w.maxGapAt, stalls_over_1s: w.gapsOver1s, long_tasks: w.lt, long_task_ms: Math.round(w.ltMs), longest_task_ms: Math.round(w.ltMax),
+longest_task_at_ms: w.ltMaxAt, hidden: document.visibilityState === 'hidden' };
+Object.keys(w.facts).forEach(function(k) { if (typeof w.facts[k] === 'number' || typeof w.facts[k] === 'boolean') row[k] = w.facts[k]; });
+var stuck = w.maxGap >= 3000 && document.visibilityState !== 'hidden';
+logActivity('ui_freeze_watch', JSON.stringify(row), stuck ? 'error' : 'info', 'MEM');
+if (stuck) notifyDev('error', 'MEM', 'The app stopped responding for ' + Math.round(w.maxGap / 1000) + ' s around Save and close (' + (row.words || 0) + ' words, ' + Math.round(w.maxGapAt / 1000) + ' s after the tap); see ui_freeze_watch in the activity log');
 }
 var _memDoneLate = null, _memDoneSaved = null, _memDoneAnswerAtSave = '';
 async function _memDoneRun(agpConversationIdToCommit) {
@@ -14520,7 +14624,7 @@ const _answerBeforeSave = (document.getElementById('memAnswer') || {}).value || 
 const _memEditEntryIdBeforeSave = _memEditEntryId;
 var _asWasAutosaved = false;
 const _entryTypesBeforeSave = [];
-_tm.words = _answerBeforeSave.split(/\s+/).filter(Boolean).length;
+_tm.words = _answerBeforeSave.split(/\s+/).filter(Boolean).length; _tm.chars = _answerBeforeSave.length;
 if (_answerBeforeSave.trim()) _entryTypesBeforeSave.push('text');
 if (recPhotos.length)         _entryTypesBeforeSave.push('photo');
 if (recAudios.length)         _entryTypesBeforeSave.push('audio');
@@ -14602,13 +14706,15 @@ dbgErr('AGP_ARCHIVE', 'commit_conversation threw:', e.message);
 
 
 _memDoneSaved = { id: savedId, answer: _memDoneAnswerAtSave };
-memResetForm();
+var _tmR0 = Date.now(); memResetForm(); _tm.reset = Date.now() - _tmR0;
 logActivity('entry_saved', 'type=' + (_entryTypesBeforeSave.join('+') || 'empty') + ', mode=' + ((_memEditEntryIdBeforeSave && !_asWasAutosaved) ? 'edit' : 'new'), 'info', 'DB');
-_tm.types = _entryTypesBeforeSave.join('+') || 'empty'; _memDoneTiming('saved', _tm);
+_tm.types = _entryTypesBeforeSave.join('+') || 'empty';
+var _tmA0 = Date.now();
 featTrackSave();
 featCheckNudge();
 checkMilestones();
 reviewAfterSave();
+_tm.after = Date.now() - _tmA0; _memDoneTiming('saved', _tm);
 
 
 
@@ -17465,7 +17571,7 @@ dbg('DB', 'Entry edited (PATCH), id:', editId);
 if (text !== 'Photo entry') { (_mvBefore || Promise.resolve()).then(function() { return memVersionSnapshot(Object.assign({ id: editId }, patch), MV_LABEL.saved, 'user'); }); }
 recLastTags = { ...tags };
 
-if (patch.people) _mpLinkEntryToPeople(editId, patch.people);
+if ('people' in patch) _mpLinkEntryToPeople(editId, patch.people || '');
 
 if (recPhotos.length) {
 for (let i = 0; i < recPhotos.length; i++) {
@@ -20107,6 +20213,15 @@ currentStory = { text: story, mode: length || format, format: format, funny: isF
 
 
 
+try {
+if (typeof _scScope !== 'undefined' && _scScope === 'one' && (selectedTimestamps || []).length === 1) {
+var _om = (entries || []).find(function(x) { return x && x.timestamp === selectedTimestamps[0]; });
+if (_om) currentStory.fromMemory = { id: _om.id || null, ts: _om.timestamp, title: String(_om.title || '').trim() };
+}
+} catch (eOm) { logActivity('story_from_memory_failed', String(eOm && eOm.message || eOm).slice(0, 150), 'warn', 'STORY'); }
+
+
+
 skeleton.style.display = 'none';
 await renderStory(story, photoEntries, length || format, funnyCaptions, isFunny, iComedyStyle, iComedyIntensity);
 if (themeNote) { currentStory.themeNote = themeNote; _storyShowThemeNote(themeNote); }
@@ -20185,10 +20300,25 @@ out.appendChild(errP);
 
 
 
+var _libUnsavedNoted = null;
 var _storyLibCurrentTab = 'generate';
 
 function _storyTabSwitch(tab) {
+var _tabWas = _storyLibCurrentTab;
 _storyLibCurrentTab = tab;
+
+
+if (tab === 'library' && _tabWas !== 'library') {
+try {
+var _us = (currentStory && currentStory.text && !currentStory.componentId) ? currentStory : ((typeof _storyDraftRead === 'function' && _storyDraftRead()) || {}).story;
+if (_us && _us.text && _libUnsavedNoted !== _contentHash(_us.text)) {
+_libUnsavedNoted = _contentHash(_us.text);
+var _un = (_us.fromMemory && _us.fromMemory.title) ? '\u201c' + _us.fromMemory.title + '\u201d' : 'you had Gethro write';
+toast('The story ' + _un + ' isn\u2019t in your Library yet. It\u2019s waiting in Create: tap Save to Library there to add it.', 8000);
+logActivity('library_unsaved_story_note', (_us.fromMemory ? 'from one memory' : (_us.format || _us.mode || '')), 'info', 'LIB');
+}
+} catch (eUs) {}
+}
 
 var _subEl = document.getElementById('storySectionSub');
 if (_subEl) _subEl.textContent = tab === 'library' ? 'Your saved stories and memory copies. Open one to read it, listen to it or add it to your book.'
@@ -20383,7 +20513,12 @@ var i = Math.min(n - 1, Math.floor((k + 1) * n / (spill.length + 1)));
 while (i < n - 1 && (used[i] || !pw[i])) i++;
 used[i] = 1; (slots[i] = slots[i] || []).push(ph);
 });
-return slots;
+
+
+var at = [], out = {}, last = -1;
+Object.keys(slots).forEach(function(i) { slots[i].forEach(function(ph) { at.push({ ph: ph, i: +i, o: photos.indexOf(ph) }); }); });
+at.sort(function(a, b) { return a.o - b.o; }).forEach(function(x) { var i = Math.max(x.i, last); last = i; (out[i] = out[i] || []).push(x.ph); });
+return out;
 }
 
 
@@ -20402,8 +20537,19 @@ if (k && k.parent_entry_id === e.id && k.photo_url && !arch[e.id] && (k.chapter 
 });
 return out;
 }
+
+
+
+
 function _storyPhotoCaption(ph) {
-return [String(ph.title || '').trim(), ph.date ? _storyMemDate(ph.date) : String(ph.era || '').trim()].filter(Boolean).join(', ');
+if (!ph) return '';
+var t = String(ph.title || '').trim();
+if (!t || /^(photo|audio|video|untitled)$/i.test(t)) return '';
+if (!ph.parent_entry_id) return String(ph.answer || '').trim() ? '' : t;
+var all = (typeof entries !== 'undefined' && entries) || [], par = null;
+for (var i = 0; i < all.length; i++) if (all[i] && all[i].id === ph.parent_entry_id) { par = all[i]; break; }
+if (par && t === String(par.title || par.question || '').trim()) return '';
+return t;
 }
 function _storyPhotoHtml(ph, o) {
 if (!ph || !ph.signedUrl) return '';
@@ -20684,7 +20830,9 @@ return { timestamp: e.timestamp, title: e.title, answer: e.answer, date: e.date,
 }));
 var missed = out.filter(function(p) { return !p.signedUrl; }).length;
 if (missed) logActivity('story_photo_unsigned', missed + ' of ' + out.length + ' photos for a saved piece could not be fetched', 'warn', 'STORY');
-return out.filter(function(p) { return p.signedUrl; });
+var kept = out.filter(function(p) { return p.signedUrl; });
+kept.missed = missed;
+return kept;
 }
 
 function _autoStoryTitle(meta, dateStr) {
@@ -20928,6 +21076,11 @@ poetryType: currentStory.poetryType,
 theme:      currentStory.theme || null,
 };
 var autoTitle = _autoStoryTitle(meta, dateStr);
+
+if (currentStory.fromMemory && currentStory.fromMemory.title) {
+var _fk = _storyCurrentKind(), _fl = (_fk && _fk !== 'prose' && _fk !== 'mywords') ? _storyTypeMeta(_fk).label : '';
+autoTitle = (currentStory.fromMemory.title + (_fl ? ' (' + _fl + ')' : '')).slice(0, 120);
+}
 var inp = document.getElementById('saveToLibTitleInput');
 if (inp) inp.value = autoTitle;
 var modal = document.getElementById('saveToLibModal');
@@ -20966,6 +21119,7 @@ comedyIntensity: currentStory.comedyIntensity,
 wordCount:       currentStory.text.split(/\s+/).filter(Boolean).length,
 theme:           currentStory.theme || null,
 };
+if (currentStory.fromMemory) { meta.entry_id = currentStory.fromMemory.id || null; meta.source = 'memory_writeup'; }
 
 _storySaveLastErr = '';
 var savedId = await saveStoryComponent(currentStory.text, meta, userTitle);
@@ -20976,7 +21130,8 @@ if (savedId) {
 currentStory.componentId = savedId;
 if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '✓ Saved'; }
 _storyDraftClear();
-toast('Saved to your library');
+toast(userTitle ? 'Saved to your Library as \u201c' + userTitle + '\u201d' : 'Saved to your library');
+if (currentStory.fromMemory) logActivity('library_memory_writeup_saved', JSON.stringify({ entry: currentStory.fromMemory.id, piece: savedId }), 'info', 'LIB');
 if (_storyAfterSave) { var _next = _storyAfterSave; _storyAfterSave = null; _next(); }
 } else {
 _storyAfterSave = null;
@@ -21233,7 +21388,7 @@ ov.innerHTML = '<div style="background:var(--surface);border-radius:' + (narrow 
 '<button type="button" data-ml="close" aria-label="Close" style="background:none;border:none;font-size:1.3rem;line-height:1;color:var(--text-light);cursor:pointer;padding:0 2px">\u2715</button></div>' +
 '<p style="font-size:0.85rem;color:var(--text-light);line-height:1.55;margin:0 0 14px">Your Library keeps copies to share or put in your book. This memory stays in My Memories and you can keep changing it.</p>' +
 opt('words', '\uD83D\uDCDD', 'Keep my words', 'Adds this memory exactly as it is now.') +
-opt('gethro', '\u2728', 'Have Gethro write it up', 'Pick a style (story, letter, poem and more). You see it before it\u2019s added.') +
+opt('gethro', '\u2728', 'Have Gethro write it up', 'Pick a style (story, letter, poem and more). You read it first, then tap Save to Library to add it.') +
 (words ? '<label for="memLibName" style="display:block;font-size:0.78rem;font-weight:700;color:var(--text-light);margin:4px 0 4px">Name in your Library</label>' +
 '<input id="memLibName" type="text" maxlength="120" value="' + escHtml(name || 'My memory') + '" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--border);border-radius:8px;font-family:\'Lato\',sans-serif;font-size:0.92rem;background:var(--surface);color:var(--text);margin-bottom:6px">' : '') +
 '<div id="memLibMsg" role="status" style="font-size:0.8rem;color:var(--rose);line-height:1.45;min-height:0;margin:0 0 8px"></div>' +
@@ -21851,6 +22006,9 @@ listenBtn.textContent = '🎧 Listen';
 
 
 try { if (typeof _abQueue !== 'undefined' && _abQueue.length === 1 && _abQueue[0] && _abQueue[0].component_id === piece.id && _abPlayer.playing && !_abPlayer.paused) listenBtn.textContent = '⏹ Stop'; } catch (_lx) {}
+
+
+try { if (typeof _libNowId !== 'undefined' && _libNowId === piece.id && _abPlayer.playing && !_abPlayer.paused) listenBtn.textContent = '⏹ Stop'; } catch (_lx2) {}
 listenBtn.setAttribute('data-action', 'lib-listen');
 listenBtn.setAttribute('data-id', piece.id);
 actions.appendChild(listenBtn);
@@ -22059,6 +22217,7 @@ _storyShareCurrentPieceId = null;
 
 
 
+var _libNowId = null;
 var _libListenLoading = null, _libListenGen = 0;
 async function _storyLibListen(pieceId) {
 if (!currentUser) { toast('Please sign in first.'); return; }
@@ -22098,6 +22257,7 @@ if (_myGen !== _libListenGen) return;
 _libListenLoading = null;
 
 _abQueue = [{ id: 'single_' + pieceId, component_id: pieceId, enabled: true, piece: piece }];
+_libNowId = pieceId;
 _abPlayer.curIdx = 0;
 
 
@@ -23011,9 +23171,19 @@ if (pieces.length === 0) return null;
 var photosOf = await Promise.all(pieces.map(function(piece) {
 return _storyPhotosForPiece(piece).catch(function(e) {
 logActivity('book_photos_failed', String(piece.id || '').slice(0, 8) + ': ' + String(e && e.message || e).slice(0, 140), 'warn', 'BOOK');
-return [];
+var none = []; none.failedPiece = true; return none;
 });
 }));
+
+
+var _bkMissed = 0, _bkFailedPieces = 0;
+photosOf.forEach(function(p) { _bkMissed += (p && p.missed) || 0; if (p && p.failedPiece) _bkFailedPieces++; });
+if (_bkMissed || _bkFailedPieces) {
+var _off = navigator.onLine === false;
+var _what = _bkMissed ? (_bkMissed === 1 ? '1 photo' : _bkMissed + ' photos') : ('the photos for ' + (_bkFailedPieces === 1 ? '1 piece' : _bkFailedPieces + ' pieces'));
+try { toast(_what + ' couldn\u2019t be added to your book' + (_off ? ' because you\u2019re offline' : ' because they couldn\u2019t be fetched') + '. Close and reopen the preview ' + (_off ? 'when you\u2019re back online' : 'in a moment') + ' to include them.', 9000); } catch (eT) {}
+logActivity('book_photos_missing', _bkMissed + ' photo(s) not signed, ' + _bkFailedPieces + ' piece(s) failed' + (_off ? ', offline' : ''), _off ? 'info' : 'warn', 'BOOK');
+}
 
 var sanitise = function(raw) {
 if (typeof DOMPurify !== 'undefined') {
@@ -23064,7 +23234,7 @@ async function _bookEmbedPhotos(html) {
 var found = [], re = /(<div class="story-photo">\s*<img\b[^>]*?\bsrc=")(https:\/\/[^"]*)(")/g, m;
 while ((m = re.exec(html))) found.push(m[2]);
 var uniq = found.filter(function(u, i) { return found.indexOf(u) === i; });
-var pics = await Promise.all(uniq.map(function(u) { return _pdfPhoto(u.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")); }));
+var pics = await _pdfPhotosAll(uniq.map(function(u) { return u.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'"); }));
 var map = {}, missed = 0; uniq.forEach(function(u, i) { if (pics[i]) map[u] = pics[i].data; else missed++; });
 if (missed) { notifyDev('error', 'BOOK', missed + ' of ' + uniq.length + ' photo(s) could not be put inside a saved book file'); logActivity('book_photos_not_embedded', missed + ' of ' + uniq.length, 'warn', 'BOOK'); }
 return { html: html.replace(re, function(all, a, u, b) { return map[u] ? a + map[u] + b : all; }), missed: missed };
@@ -23698,6 +23868,7 @@ _abStopMusic();
 }
 _abPlayer.playing = false;
 _abPlayer.paused  = false;
+if (_libNowId) { var lBtnF = document.getElementById('listenBtn_' + _libNowId); if (lBtnF) lBtnF.textContent = '🎧 Listen'; _libNowId = null; }
 _abUpdatePlayBtn();
 _renderAudiobookView();
 }
@@ -23726,6 +23897,7 @@ if (_abPlayer.playing || _abPlayer.paused) {
 logActivity('audiobook_stopped', JSON.stringify({ curIdx: _abPlayer.curIdx }), 'info', 'AUDIOBOOK');
 }
 
+if (_libNowId) { var lBtn0 = document.getElementById('listenBtn_' + _libNowId); if (lBtn0) lBtn0.textContent = '🎧 Listen'; _libNowId = null; }
 if (_abQueue.length === 1 && _abQueue[0] && _abQueue[0].component_id) {
 var lBtn = document.getElementById('listenBtn_' + _abQueue[0].component_id);
 if (lBtn) lBtn.textContent = '🎧 Listen';
@@ -24091,6 +24263,10 @@ if (kind === 'song') {
 
 head = '<div class="story-title">🎵 ' + (nameShown ? escHtml(nameShown) + '\u2019s ' : '') + 'Song</div>' +
 '<div class="story-subtitle">' + escHtml(cs.songStyle || 'Original song') + (funny ? ' · 😄 ' + escHtml(_storyEditionName(cStyle)) : '') + ' · ' + dateText + '</div>';
+} else if ((kind === 'prose' || kind === 'mywords') && cs.fromMemory && cs.fromMemory.title) {
+
+head = '<div class="story-title">' + escHtml(cs.fromMemory.title) + '</div>' +
+'<div class="story-subtitle">' + (funny ? '\uD83D\uDE04 ' + escHtml(comedySubtitle()) : '\u2728 Written by Gethro from your memory') + ' \u00b7 ' + dateText + '</div>';
 } else if (kind === 'prose' || kind === 'mywords') {
 head = '<div class="story-title">' + (nameShown ? escHtml(nameShown) + '\'s ' : '') + (funny ? 'Life Story (The ' + escHtml(_storyEditionName(cStyle)) + ')' : 'Life Story') + '</div>' +
 '<div class="story-subtitle">' + (funny ? '😄 ' + escHtml(comedySubtitle()) : '✨ A personal memoir') + ' · ' + dateText + '</div>';
@@ -24574,19 +24750,33 @@ entries[idx].reference     = tags.reference     || null;
 entries[idx].reference_url = tags.reference_url || null;
 }
 toast('Tags saved ✓');
+_mpLinkEntryToPeople(entryId, tags.people || '');
 if ((tags.chapter || null) !== _oldChapter) { try { await _photosFollow(entryId, tags.chapter || null, 'edit panel', _oldChapter || null); } catch (eF) { logActivity('photos_follow_failed', String(eF && eF.message || eF).slice(0, 120), 'warn', 'BULK'); } }
 
 const queued = _editPanelPhotos[entryId] || [];
 if (queued.length) {
-toast('Uploading ' + queued.length + ' photo' + (queued.length>1?'s':'') + '...');
+
+
 const entry = entries.find(e => e.id === entryId);
-for (const p of queued) {
-const up = await uploadPhotoFile(p.file);
-if (up) await addEntry(entry?.chapter || 'Unspecified', p.caption || 'Photo', null, up.path, up.desc, getEntryTags(entry) || {}, entryId);
+let _upOk = 0; const _upBad = [];
+for (let qi = 0; qi < queued.length; qi++) {
+const p = queued[qi];
+toast('Uploading photo ' + (qi + 1) + ' of ' + queued.length + '\u2026', 60000);
+let up = null;
+try { up = await uploadPhotoFile(p.file); } catch (eUp) { up = null; }
+let added = null;
+if (up) { try { added = await addEntry(entry?.chapter || 'Unspecified', (p.caption || '').trim() || 'Photo', null, up.path, up.desc, getEntryTags(entry) || {}, entryId); } catch (eAdd) { added = null; } }
+if (up && added !== false) _upOk++; else _upBad.push((p.file && p.file.name) || ('photo ' + (qi + 1)));
 }
-_editPanelPhotos[entryId] = [];
+_editPanelPhotos[entryId] = _editPanelPhotos[entryId].filter(function(p) { return _upBad.indexOf((p.file && p.file.name) || '') > -1; });
 await loadEntries();
-toast('Photos saved ✓');
+if (!_upBad.length) toast(_upOk === 1 ? 'Photo saved \u2713' : _upOk + ' photos saved \u2713');
+else {
+toast((_upOk ? _upOk + ' photo' + (_upOk > 1 ? 's' : '') + ' saved, but ' : '') + _upBad.length + ' could not be uploaded (' + _upBad.join(', ').substring(0, 80) + '). They are still in the panel: press Save to try again.', 9000);
+logActivity('edit_panel_photo_upload_failed', 'saved ' + _upOk + ', failed ' + _upBad.length + ' of ' + queued.length, 'error', 'MEM');
+try { notifyDev('error', 'MEM', 'Edit tags & photos: ' + _upBad.length + ' of ' + queued.length + ' photos could not be uploaded'); } catch (eN) {}
+return;
+}
 }
 
 const queuedAudios = _editPanelAudios[entryId] || [];
@@ -24868,13 +25058,25 @@ const newThumbs = queued.map((p, i) =>
           <img src="${p.preview}" style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:2px solid var(--gold)">
           <button type="button" aria-label="Remove photo" data-action="edit-panel-remove-photo" data-id="${escHtml(entryId)}" data-idx="${i}" data-prefix="${escHtml(prefix)}" style="position:absolute;top:-6px;right:-6px;width:16px;height:16px;border-radius:50%;background:var(--rose);color:white;border:none;font-size:9px;cursor:pointer;line-height:16px;text-align:center">✕</button>
         </div>
-        <input type="text" placeholder="Caption..."
+        <input type="text" placeholder="Caption..." value="${escHtml(p.caption || '')}" data-edit-photo-caption="${i}" aria-label="Caption for new photo ${i + 1}"
           style="font-size:0.68rem;padding:2px 4px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text);width:56px">
       </div>`
 ).join('');
 const addBtn = '<button type="button" data-action="open-tag-photo" data-id="' + entryId + '" data-prefix="' + prefix + '"' +
 ' style="font-size:0.72rem;padding:2px 8px;border-radius:6px;background:none;border:1px dashed var(--border);color:var(--text-light);cursor:pointer;font-family:\'Lato\',sans-serif;white-space:nowrap">\uFF0B Add photo</button>';
 strip.innerHTML = existingThumbs + newThumbs + addBtn;
+
+
+
+if (!strip._ltCapWired) {
+strip._ltCapWired = true;
+strip.addEventListener('input', function(ev) {
+var t = ev.target;
+if (!t || !t.dataset || t.dataset.editPhotoCaption === undefined) return;
+var q = _editPanelPhotos[entryId], k = parseInt(t.dataset.editPhotoCaption, 10);
+if (q && q[k]) q[k].caption = t.value;
+});
+}
 }
 
 function removeEditPanelPhoto(entryId, idx, prefix) {
@@ -25171,7 +25373,18 @@ toast('Entry restored');
 
 
 
-async function _commitDelete() {
+
+
+
+function _commitDeleteOnLeave(why) {
+if (!_undoTimer || !_undoEntryId) return;
+clearTimeout(_undoTimer);
+logActivity('entry_delete_on_leave', 'id:' + _undoEntryId + ' (' + why + ', before the 10 s Undo ended)', 'info', 'ENTRIES');
+_commitDelete(true);
+}
+document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'hidden') _commitDeleteOnLeave('tab hidden'); });
+window.addEventListener('pagehide', function() { _commitDeleteOnLeave('page closed'); });
+async function _commitDelete(onLeave) {
 
 var id = _undoEntryId, entry = _undoEntry;
 _undoTimer   = null;
@@ -25183,7 +25396,7 @@ if (!id || !currentUser) return;
 logActivity('entry_delete_committed', 'id:' + id, 'info', 'ENTRIES');
 try {
 var res = await fetch(SUPABASE_URL + '/rest/v1/rpc/life_entry_delete', {
-method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ p_entry_id: id })
+method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ p_entry_id: id }), keepalive: onLeave === true
 });
 if (!res.ok) throw new Error('HTTP ' + res.status);
 entries = entries.filter(function(e){ return e.id !== id && e.parent_entry_id !== id; });
@@ -27774,7 +27987,15 @@ toast(_saveErrText(err));
 
 
 
-function openEntryInMemories(entryId) {
+function openEntryInMemories(entryId, _afterSave) {
+
+if (!_afterSave && _agpDockAllowed() && _agpLiveWrote()) {
+Promise.resolve().then(function() { return memAutosaveFlush(6000); }).then(function(ok) {
+if (ok === false) logActivity('gethro_live_failed', 'Edit with Gethro: the memory Gethro wrote could not be saved first (kept on this device)', 'warn', 'GETHRO');
+}, function(eF) { logActivity('gethro_live_failed', 'Edit with Gethro, saving first: ' + String(eF && eF.message || eF).slice(0, 160), 'warn', 'GETHRO'); })
+.then(function() { openEntryInMemories(entryId, true); });
+return;
+}
 try {
 const e = entries.find(function(en) { return en.id === entryId; });
 if (!e) return;
@@ -27949,7 +28170,14 @@ if (!hasStaticContent) emp.style.display = 'none';
 
 
 showPanel('memories', null, 1);
-setTimeout(function() { openAskGethro(); }, 350);
+if (_agpDockAllowed()) {
+setTimeout(function() {
+_agpFreshForMemory('Edit with Gethro').then(function(r) {
+openAskGethro();
+if (r && r.keptWhy) _agpAppendGethro('I couldn\u2019t start a new chat about this memory yet, because our last chat isn\u2019t saved (' + r.keptWhy + '). It\u2019s still here. Press Edit with Gethro again once you\u2019re back online.', null);
+});
+}, 350);
+} else setTimeout(function() { openAskGethro(); }, 350);
 } catch(oemErr) {
 dbgErr('RENDER', 'openEntryInMemories failed for id=' + entryId + ': ' + (oemErr.message || oemErr));
 toast('Could not open entry — please try again');
@@ -31354,6 +31582,30 @@ return src ? '\n\u0001IMG\u0001' + src.replace(/\u0001/g, '') + '\u0001' + cap +
 
 
 
+
+
+
+
+var EXPORT_PHOTO_MAX_PX = 2000;
+
+
+async function _pdfPhotosAll(srcs) {
+var uniq = [], seen = {};
+srcs.forEach(function(s) { if (!seen[s]) { seen[s] = true; uniq.push(s); } });
+var got = {}, next = 0, scaled = 0;
+async function worker() {
+while (next < uniq.length) {
+var s = uniq[next++];
+got[s] = await _pdfPhoto(s);
+if (got[s] && got[s].scaled) scaled++;
+}
+}
+var ws = [];
+for (var i = 0; i < Math.min(4, uniq.length); i++) ws.push(worker());
+await Promise.all(ws);
+if (scaled) logActivity('export_photos_capped', scaled + ' of ' + uniq.length + ' photo(s) were larger than ' + EXPORT_PHOTO_MAX_PX + ' px and were made print size for this file', 'info', 'PDF');
+return srcs.map(function(s) { return got[s] || null; });
+}
 async function _pdfPhoto(src) {
 var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
 var timer = setTimeout(function() { if (ctl) ctl.abort(); }, 30000);
@@ -31366,6 +31618,12 @@ try {
 var img = await new Promise(function(ok, bad) { var im = new Image(); im.onload = function() { ok(im); }; im.onerror = function() { bad(new Error('not a picture')); }; im.src = url; });
 var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
 if (!w || !h) throw new Error('no size');
+if (Math.max(w, h) > EXPORT_PHOTO_MAX_PX) {
+var k = EXPORT_PHOTO_MAX_PX / Math.max(w, h), sw = Math.max(1, Math.round(w * k)), sh = Math.max(1, Math.round(h * k));
+var cs = document.createElement('canvas'); cs.width = sw; cs.height = sh;
+var cxs = cs.getContext('2d'); cxs.fillStyle = '#ffffff'; cxs.fillRect(0, 0, sw, sh); cxs.drawImage(img, 0, 0, sw, sh);
+return { data: cs.toDataURL('image/jpeg', 0.9), w: sw, h: sh, asIs: false, scaled: true };
+}
 if (/^image\/jpe?g$/i.test(blob.type || '')) {
 var asIs = await new Promise(function(ok, bad) { var fr = new FileReader(); fr.onload = function() { ok(String(fr.result || '')); }; fr.onerror = function() { bad(new Error('could not read the photo')); }; fr.readAsDataURL(blob); });
 return { data: asIs.replace(/^data:[^;,]*/, 'data:image/jpeg'), w: w, h: h, asIs: true };
@@ -31395,6 +31653,7 @@ const preview    = document.getElementById('ppoPreview');
 const bodyHtml = _ppoMarkPhotos(ppoStoryHtml)
 .replace(/<h2[^>]*>(.*?)<\/h2>/gi, '|||CHAPTER|||$1|||')
 .replace(/<\/p>/gi, '\n')
+.replace(/<\/div>/gi, '\n')
 .replace(/<br\s*\/?>/gi, '\n')
 .replace(/<[^>]+>/g, '')
 .replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>')
@@ -31711,7 +31970,7 @@ notifyDev('error', 'PDF', 'jsPDF has no addImage; ' + _imgMissed + ' photo(s) le
 logActivity('pdf_photos_unsupported', 'jsPDF has no addImage; ' + _imgMissed + ' photo(s) left out', 'error', 'PDF');
 } else if (_imgBlocks.length) {
 btn.textContent = '🖼️ Adding ' + _imgBlocks.length + ' photo' + (_imgBlocks.length === 1 ? '' : 's') + '…';
-var _pics = await Promise.all(_imgBlocks.map(function(b) { return _pdfPhoto(b.src); }));
+var _pics = await _pdfPhotosAll(_imgBlocks.map(function(b) { return b.src; }));
 _imgBlocks.forEach(function(b, i) { b.pic = _pics[i]; });
 btn.textContent = '📄 Generating PDF…';
 }
@@ -31908,6 +32167,84 @@ r.style.display = 'block';
 
 
 
+
+
+
+
+var _LT_CONTENT_KEY = 'lt_app_content_v1';
+var _ltContent = {};
+function _ltcText(v, max) {
+if (typeof v !== 'string') return null;
+var t = v.replace(/\s+/g, ' ').trim();
+return (t && t.length <= (max || 300) && !/[<>\u0000-\u001f]/.test(t)) ? t : null;
+}
+function _ltcList(v, min, max, each) {
+if (!Array.isArray(v) || v.length < min || v.length > max) return null;
+var out = [];
+for (var i = 0; i < v.length; i++) { var y = each(v[i]); if (y === null) return null; out.push(y); }
+return out;
+}
+
+function _ltcCheck(key, value) {
+if (key === 'memoryPrompts') {
+if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+var areas = Object.keys(MEMORY_PROMPTS), keys = Object.keys(value), out = {};
+if (keys.length !== areas.length) return null;
+for (var i = 0; i < areas.length; i++) {
+var l = _ltcList(value[areas[i]], 1, 40, function(x) { return _ltcText(x, 300); });
+if (!l) return null;
+out[areas[i]] = l;
+}
+return out;
+}
+if (key === 'gethroTopics') return _ltcList(value, 2, 60, function(x) {
+if (!x || typeof x !== 'object') return null;
+var label = _ltcText(x.label, 80), prompt = _ltcText(x.prompt, 300);
+return (label && prompt) ? { label: label, prompt: prompt } : null;
+});
+if (key === 'memHeadings' || key === 'gethroWarmups' || key === 'gethroFeatureNudges') {
+return _ltcList(value, 1, 60, function(x) { return _ltcText(x, key === 'memHeadings' ? 80 : 300); });
+}
+return null;
+}
+
+function _ltContentApply(content, from) {
+if (!content || typeof content !== 'object') return [];
+var used = [], refused = [];
+['memoryPrompts', 'memHeadings', 'gethroWarmups', 'gethroTopics', 'gethroFeatureNudges'].forEach(function(k) {
+if (!Object.prototype.hasOwnProperty.call(content, k)) return;
+var v = _ltcCheck(k, content[k]);
+if (!v) { refused.push(k); return; }
+_ltContent[k] = v;
+used.push(k);
+if (k === 'memoryPrompts') Object.keys(v).forEach(function(a) { MEMORY_PROMPTS[a] = v[a]; });
+if (k === 'memHeadings') MEM_HEADINGS.splice.apply(MEM_HEADINGS, [0, MEM_HEADINGS.length].concat(v));
+});
+if (refused.length) {
+logActivity('app_content_refused', 'the page refused ' + refused.join(', ') + ' from ' + (from || 'the server') + ', the built-in words are used', 'error', 'GETHRO');
+notifyDev('error', 'GETHRO', 'App wording from ' + (from || 'the server') + ' failed the page check: ' + refused.join(', '));
+}
+return used;
+}
+
+function _ltcGet(key, builtIn) { return (_ltContent[key] && _ltContent[key].length) ? _ltContent[key] : builtIn; }
+async function loadAppContent() {
+try {
+var kept = JSON.parse(localStorage.getItem(_LT_CONTENT_KEY) || 'null');
+if (kept && kept.content) _ltContentApply(kept.content, 'this device');
+} catch (eK) { logActivity('app_content_cache_failed', 'read: ' + String(eK && eK.message || eK).slice(0, 200), 'info', 'GETHRO'); }
+if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+try {
+var res = await callGethro('app_content', {});
+var used = _ltContentApply(res.content, 'the server');
+try { localStorage.setItem(_LT_CONTENT_KEY, JSON.stringify({ version: res.version || '', content: res.content, at: Date.now() })); } catch (eS) { logActivity('app_content_cache_failed', 'write: ' + String(eS && eS.message || eS).slice(0, 200), 'info', 'GETHRO'); }
+if (res.fromDatabase && res.fromDatabase.length) logActivity('app_content_loaded', 'from the wording table: ' + res.fromDatabase.join(', ') + ' (version ' + String(res.version || '') + ', used ' + used.length + ')', 'info', 'GETHRO');
+} catch (eL) {
+
+logActivity('app_content_not_loaded', String(eL && eL.message || eL).slice(0, 200), 'info', 'GETHRO');
+}
+}
+
 var MEM_HEADINGS = [
 'Tell Gethro a memory',
 "What's on your mind?",
@@ -32039,7 +32376,7 @@ var introMsg = 'Just press me any time while you’re writing a memory and I’l
 _agpAppendGethro(introMsg, null);
 _gethroHistory.push({ role: 'assistant', content: introMsg });
 gethroSpeak(introMsg).catch(function(){}).finally(function() {
-_agpSeedMemoryQuestion(firstName, seedText, seedTitle);
+_agpSeedMemoryQuestion(firstName, seedText, seedTitle, _agpMemRefFor(latest, latest.title, latest.answer));
 });
 }, 200);
 } else {
@@ -32334,7 +32671,41 @@ return _gethroHistory.slice(first).filter(function(m) { return m && String(m.con
 return (m.role === 'assistant' ? 'Gethro' : 'You') + ': ' + String(m.content).trim();
 }).join('\n');
 }
+
+
+
+
+
+
+function _agpChatAboutTitle() {
+try {
+if (!_agpChatMemFor || _agpChatMemFor.hist !== _gethroHistory) return '';
+var key = String(_agpChatMemFor.key || '');
+if (key.indexOf('chat:') === 0) return '';
+var id = key === 'new' ? (_memEditEntryId || '') : key;
+var e = id ? entries.find(function(x) { return x.id === id; }) : null;
+var t = e ? String(e.title || '') : '';
+if (!t && key === 'new') { var ti = document.getElementById('memTitle'); t = (ti && ti.value) || ''; }
+return t.replace(/[\u0000-\u001f]/g, ' ').trim();
+} catch (err) { logActivity('gethro_chat_title_about_failed', String(err && err.message || err).slice(0, 160), 'info', 'GETHRO'); return ''; }
+}
+function _agpChatAboutForm(about, continued) {
+return 'Gethro chat about \u201c' + about.slice(0, 56) + (about.length > 56 ? '\u2026' : '') + '\u201d' + (continued ? ' (continued)' : '');
+}
+function _agpChatTitleFix(title, why) {
+var about = _agpChatAboutTitle();
+if (!about) return title;
+var norm = function(s) { return (' ' + String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ').replace(/ (and|the|a|an|of|my) /g, ' ').replace(/ (and|the|a|an|of|my) /g, ' ').trim(); };
+var a = norm(about), t = norm(title);
+if (t && a && (t === a || t.indexOf(a) >= 0 || (t.length >= 8 && a.indexOf(t) >= 0))) {
+logActivity('gethro_chat_title_about', String(why) + ': the chat would have had its memory\u2019s own title, so it is called a chat about it', 'info', 'GETHRO');
+return _agpChatAboutForm(about, false);
+}
+return title;
+}
 function _agpChatTitleNew(continued) {
+var about = _agpChatAboutTitle();
+if (about) return _agpChatAboutForm(about, continued);
 var d = '';
 try { d = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); } catch (e) { logActivity('gethro_chat_autosave_failed', 'date format: ' + String(e && e.message || e), 'info', 'GETHRO'); d = new Date().toISOString().slice(0, 10); }
 return 'Talk with Gethro, ' + d + (continued ? ' (continued)' : '');
@@ -32374,7 +32745,8 @@ if (!el) return;
 var t;
 try {
 var mine = _agpChat.hist === _gethroHistory;
-if (!_agpHasUnsavedTalk()) t = 'Nothing said yet';
+if (!_agpHasUnsavedTalk()) t = _agpLiveEligible() ? 'Gethro writes your memory on the left as you talk' : 'Nothing said yet';
+else if (_agpLiveOn()) t = _agpLive.adds ? 'Gethro is writing your memory on the left. It saves itself' : 'Gethro writes your memory on the left as you talk';
 else if (_agpChatIsSaved() && _agpChat.savedAt) t = 'Saved in My Memories at ' + _agpTimeShort(_agpChat.savedAt);
 else if (mine && _agpChat.id && _agpChat.savedAt) t = 'Saved at ' + _agpTimeShort(_agpChat.savedAt) + '. Your newest words are not saved yet';
 else t = 'Not saved yet';
@@ -32383,7 +32755,7 @@ else t = 'Not saved yet';
 
 var prob = false;
 try {
-prob = _agpHasUnsavedTalk() && _agpUserWordCount() >= AGP_AUTOSAVE_MIN_WORDS && !_agpChatIsSaved() &&
+prob = !_agpLiveOn() && _agpHasUnsavedTalk() && _agpUserWordCount() >= AGP_AUTOSAVE_MIN_WORDS && !_agpChatIsSaved() &&
 (navigator.onLine === false || !currentUser || (_agpChat.hist === _gethroHistory && _agpChat.fails > 0));
 } catch (e2) { prob = false; logActivity('gethro_chat_autosave_failed', 'problem check: ' + String(e2 && e2.message || e2).slice(0, 120), 'info', 'GETHRO'); }
 if (prob) t = 'Not saved yet because ' + _agpSaveWhyNot() + '. Your words stay here and I\u2019ll save them as soon as I can.';
@@ -32412,7 +32784,7 @@ function _agpChatUserWords(hist) {
 return (hist || _gethroHistory).filter(function(m) { return m && m.role === 'user' && String(m.content || '').trim(); })
 .map(function(m) { return String(m.content).trim(); }).join('\n');
 }
-function _agpChatTitleIsAuto(t) { return !t || /^Talk with Gethro, /.test(String(t)); }
+function _agpChatTitleIsAuto(t) { return !t || /^(Talk with Gethro, |Gethro chat about \u201c)/.test(String(t)); }
 
 
 
@@ -32442,13 +32814,15 @@ try {
 if (!st.id || !currentUser || !st.hist) return;
 var ours = _agpChatTitleIsAuto(st.title) || (!!st.aiTitle && st.title === st.aiTitle);
 if (!ours) return;
-var ending = /^(close|new_chat|tab:|save_button|quiet)/.test(String(why || ''));
+
+var ending = /^(close|new_chat|tab:|save_button|quiet|edit_with_gethro)/.test(String(why || ''));
 if (!ending) return;
 var words = _agpChatUserWords(st.hist);
 if (words.length < 60) return;
 if (st.titledLen && words.length < st.titledLen + 300) return;
 var parsed = await callGethro('generate_title', { snippet: _agpChatTitleSnippet(words) });
 var title = (parsed && parsed.title) ? String(parsed.title).trim().replace(/^["'\u201c]+|["'\u201d]+$/g, '') : '';
+title = _agpChatTitleFix(title, 'ai_title');
 if (!title || title.length > 80) { logActivity('gethro_chat_title_failed', 'no usable title (' + (title ? title.length + ' chars' : 'empty') + ')', 'warn', 'GETHRO'); return; }
 if (!st.id) return;
 var res = await _asFetch(DB_URL + '?id=eq.' + st.id + '&user_id=eq.' + currentUser.id + '&' + _asCond(st.upd) + '&title=eq.' + encodeURIComponent(st.title) + '&select=updated_at,title',
@@ -32473,7 +32847,7 @@ function _agpChatTitleClean(raw) {
 return String(raw || '').replace(/[\u0000-\u001f]/g, ' ').trim().replace(/^["'\u201c\u2018]+|["'\u201d\u2019]+$/g, '').trim().slice(0, 80);
 }
 function _agpChatSetTitle(raw) {
-var title = _agpChatTitleClean(raw);
+var title = _agpChatTitleFix(_agpChatTitleClean(raw), 'set_chat_title');
 if (!title) { logActivity('gethro_chat_title_set_failed', 'Gethro sent set_chat_title with no title', 'warn', 'GETHRO'); return Promise.resolve(false); }
 var st = _agpChatState();
 st.userTitle = title;
@@ -32515,6 +32889,7 @@ async function _agpChatAutosaveRun(st, why, opts) {
 var out = { ok: true, saved: false, skipped: true, id: st.id };
 try {
 if (!currentUser || st.hist !== _gethroHistory) return out;
+if (_agpLiveSkipChatSave(st, why)) { out.live = true; return out; }
 
 if (!_agpHasUnsavedTalk() || (!opts.force && _agpUserWordCount() < AGP_AUTOSAVE_MIN_WORDS)) return out;
 var text = _agpChatText();
@@ -33037,7 +33412,9 @@ const t = document.getElementById('toast');
 
 if (isAndroidApp() && typeof msg === 'string') { msg = msg.replace(/\s*[\u2014\u2013-]\s*[Uu]pgrade[^.!]*/g, ''); }
 t.textContent = msg; t.classList.add('show');
-setTimeout(() => t.classList.remove('show'), duration);
+
+if (toast._timer) clearTimeout(toast._timer);
+toast._timer = setTimeout(() => { t.classList.remove('show'); toast._timer = null; }, duration);
 }
 
 
@@ -33131,6 +33508,9 @@ var featureNudges = [
 'Or say "surprise me" and I\'ll pick a topic.',
 ];
 
+warmups = _ltcGet('gethroWarmups', warmups);
+topics = _ltcGet('gethroTopics', topics);
+featureNudges = _ltcGet('gethroFeatureNudges', featureNudges);
 var chosenTopics = pickN(topics, 2);
 var topicLine = 'How about ' + chosenTopics[0].label + ', or ' + chosenTopics[1].label + '?';
 var featureLine = pick(featureNudges);
@@ -33185,6 +33565,7 @@ var memTitle  = onMemTab ? ((document.getElementById('memTitle')  || {}).value  
 var memAnswer = onMemTab ? ((document.getElementById('memAnswer') || {}).value || '') : '';
 var hasMemContent = onMemTab && (memTitle || memAnswer);
 _agpEditSet(!!(onMemTab && memAnswer.trim()));
+_agpLivePlaceholder();
 
 
 if (!_gethroHistory.length) _agpStashClear('old_device_copy');
@@ -33222,7 +33603,9 @@ _agpDiscardConversation();
 var seedCtx = memAnswer.slice(0, 8000);
 _convoStart('memory_entry', null);
 
-setTimeout(function() { _agpSeedMemoryQuestion(firstName, seedCtx, memTitle || ''); }, 100);
+var _agpSeedRef = _agpMemRef(memTitle, memAnswer);
+setTimeout(function() { _agpSeedMemoryQuestion(firstName, seedCtx, memTitle || '', _agpSeedRef); }, 100);
+_agpSavedNoteRefresh();
 } else if (!_gethroHistory.length && !skipGreeting) {
 
 var opener;
@@ -33298,6 +33681,16 @@ if ((_agpMemoryMode && _gethroHistory.length) || _agpHasUnsavedTalk()) {
 _agpPendingMemoryConvo = true;
 }
 if (_agpHasUnsavedTalk()) _agpChatAutosave('close');
+
+
+if (_agpLiveWrote()) {
+_agpPendingMemoryConvo = false;
+_agpLiveEndArchive();
+_convoClose(true);
+logActivity('gethro_live_closed', 'Gethro closed after writing ' + _agpLive.adds + ' change(s) into the memory', 'info', 'GETHRO');
+_gethroHistory = [];
+var _lcLog = document.getElementById('agpLog'); if (_lcLog) _lcLog.innerHTML = '';
+}
 _agpMemoryMode = false;
 _agpUpdateSaveBar();
 if (!_agpPendingMemoryConvo) {
@@ -33307,6 +33700,8 @@ if (!_agpPendingMemoryConvo) {
 _agpEndConversationArchive();
 _convoClose(false);
 }
+_agpLivePlaceholder();
+_agpSavedNoteRefresh();
 _vcPause('gethro_closed');
 }
 
@@ -33320,7 +33715,11 @@ if (_agpHasUnsavedTalk()) {
 var _ncSave = { ok: false };
 
 try { _ncSave = await _mvWait(_agpChatAutosave('new_chat', { force: true }), 10000) || { ok: false }; } catch (eNc) { logActivity('gethro_chat_autosave_failed', 'new chat: ' + String(eNc && eNc.message || eNc), 'warn', 'GETHRO'); }
-if (_agpChatIsSaved()) {
+if (_agpLiveWrote()) {
+_ncKept = '';
+_agpLiveEndArchive();
+logActivity('gethro_new_chat', 'New chat after Gethro wrote ' + _agpLive.adds + ' change(s) into the memory', 'info', 'GETHRO');
+} else if (_agpChatIsSaved()) {
 try { await _mvWait(_agpChat.chain, 6000); } catch (eNt) { logActivity('gethro_chat_title_failed', 'new chat wait: ' + String(eNt && eNt.message || eNt).slice(0, 120), 'info', 'GETHRO'); }
 _ncKept = _agpChat.title;
 }
@@ -33431,7 +33830,7 @@ gethroSpeak(prompt).catch(function(){});
 function _agpUpdateSaveBar() {
 var bar = document.getElementById('agpSaveBar');
 if (!bar) return;
-bar.style.display = _agpMemoryMode ? 'block' : 'none';
+bar.style.display = (_agpMemoryMode && !_agpLiveEligible()) ? 'block' : 'none';
 var btn = document.getElementById('agpSaveBtn');
 if (!btn) return;
 var onMemTab  = !!(document.getElementById('panel-memories') &&
@@ -33452,16 +33851,53 @@ btn.textContent = hasEntry ? '📖 Add to this memory' : (kept ? '📖 Write it 
 
 
 
-async function _agpSeedMemoryQuestion(firstName, entryContext, entryTitle) {
+
+
+function _agpMemFingerprint(title, text) {
+var s = String(title || '').trim() + '\u0001' + String(text || '').trim();
+var h = 0x811c9dc5;
+for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+return ('0000000' + h.toString(16)).slice(-8) + ':' + s.length;
+}
+
+function _agpMemRefFor(entry, title, text) {
+try {
+if (!entry || !entry.id || entry.photo_url || entry.audio_url) return null;
+var t = String(title || '').trim(), a = String(text || '').trim();
+if (t !== String(entry.title || '').trim() || a !== String(entry.answer || '').trim()) return null;
+return { id: String(entry.id), fp: _agpMemFingerprint(t, a) };
+} catch (eR) {
+logActivity('gethro_memory_ref_failed', String(eR && eR.message || eR).slice(0, 200), 'warn', 'GETHRO');
+return null;
+}
+}
+
+function _agpMemRef(title, text) {
+if (!_memEditEntryId) return null;
+var e = (entries || []).find(function(x) { return x.id === _memEditEntryId; });
+return e ? _agpMemRefFor(e, title, text) : null;
+}
+
+async function _agpCallWithMemRef(action, idPayload, textPayload) {
+if (!idPayload) return callGethro(action, textPayload);
+try {
+return await callGethro(action, idPayload);
+} catch (eM) {
+if (!(eM && eM.code === 'memory_changed')) throw eM;
+logActivity('gethro_memory_changed', action + ': the saved copy differs from the page, the words were sent instead', 'info', 'GETHRO');
+return callGethro(action, textPayload);
+}
+}
+
+async function _agpSeedMemoryQuestion(firstName, entryContext, entryTitle, memRef) {
 var typingEl = _agpAppendTyping();
 try {
 
 
-var res = await callGethro('seed_question', {
-mode: 'agp_seed',
-entryContext: entryContext,
-entryTitle: entryTitle,
-});
+
+var res = await _agpCallWithMemRef('seed_question',
+memRef ? { mode: 'agp_seed', entryId: memRef.id, entryFp: memRef.fp } : null,
+{ mode: 'agp_seed', entryContext: entryContext, entryTitle: entryTitle });
 var question = res.question;
 if (res.topic) agpRecordRecentTopic(res.topic);
 if (typingEl && typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
@@ -33728,7 +34164,7 @@ delete panel.dataset.agpChatEntryId;
 delete panel.dataset.agpChatTitle;
 delete panel.dataset.memChatWriteUp;
 var _tEl = document.getElementById('memTitle');
-if (agpChatUserTitle && _tEl && !_tEl.value.trim()) { _tEl.value = agpChatUserTitle; logActivity('gethro_chat_title_used', 'title the person gave Gethro put on the write-up', 'info', 'GETHRO'); }
+if (agpChatUserTitle && !/^Gethro chat about \u201c/.test(agpChatUserTitle) && _tEl && !_tEl.value.trim()) { _tEl.value = agpChatUserTitle; logActivity('gethro_chat_title_used', 'title the person gave Gethro put on the write-up', 'info', 'GETHRO'); }
 
 if (!fromMemChat) {
 _gethroHistory = [];
@@ -33901,6 +34337,7 @@ inp.value = '';
 _agpStopMic();
 _agpAppendUser(text);
 _gethroHistory.push({ role: 'user', content: text });
+if (_agpLiveEligible()) _agpLiveState().on = true;
 
 
 _convoSaveNow('user_turn');
@@ -33915,7 +34352,7 @@ var onMemTab = !!(document.getElementById('panel-memories') &&
 document.getElementById('panel-memories').classList.contains('active'));
 var hasEntry = onMemTab && ((document.getElementById('memTitle') || {}).value ||
 (document.getElementById('memAnswer') || {}).value);
-if (hasEntry || _convoContext === 'memory_entry') {
+if (hasEntry || _convoContext === 'memory_entry' || _agpLiveOn()) {
 _agpMemoryMode = true;
 _agpUpdateSaveBar();
 }
@@ -33936,7 +34373,9 @@ var s = String(t || '').trim();
 if (!s) return false;
 if (/^```/.test(s) || /^\x7b\s*"/.test(s) || /^\[\s*\x7b/.test(s)) return true;
 if (/"observation"\s*:/.test(s)) return true;
-return /"reply"\s*:/.test(s) && /"(action|memory_conversation)"\s*:/.test(s);
+
+
+return /\x7b\s*"reply"\s*:/.test(s) && /"(action|memory_conversation)"\s*:/.test(s);
 }
 function _agpReadRaw(t) {
 var s = String(t || '').replace(/```(?:json)?/gi, '').trim();
@@ -34059,8 +34498,13 @@ try {
 if (_vqT) _vqT.ask = Date.now();
 
 
-var parsed = await callGethro('chat', {
+
+
+
+if (!_currentConvoId && _convoStartP) { try { await _mvWait(_convoStartP, 3000); } catch (eCs) { logActivity('convo_warn', 'chat: conversation row not ready: ' + String(eCs && eCs.message || eCs).slice(0, 120), 'info', 'CONVO'); } }
+var _chatPayload = {
 history: historyToSend,
+conversationId: _currentConvoId || '',
 screen: currentScreen,
 currentScreenNote: currentScreen,
 dashChapter: _dashChapter,
@@ -34069,14 +34513,27 @@ agpBlankSeedCount: _agpBlankSeedCount,
 memoryMode: _agpMemoryMode,
 memoryEntryTitle: memoryEntryTitle,
 memoryEntryText: memoryEntryText,
-});
+};
+var _liveAsk = !!(_agpMemoryMode && _agpLiveEligible() && _agpLiveOn());
+if (_liveAsk) _chatPayload.liveDraft = true;
+
+var _chatRef = (memoryEntryTitle || memoryEntryText)
+? _agpMemRef((document.getElementById('memTitle') || {}).value || '', (document.getElementById('memAnswer') || {}).value || '') : null;
+var _chatIdPayload = null;
+if (_chatRef) {
+_chatIdPayload = Object.assign({}, _chatPayload, { memoryEntryId: _chatRef.id, memoryEntryFp: _chatRef.fp });
+delete _chatIdPayload.memoryEntryTitle; delete _chatIdPayload.memoryEntryText;
+}
+var parsed = await _agpCallWithMemRef('chat', _chatIdPayload, _chatPayload);
 
 parsed = _agpSafeReply(parsed);
 var reply = (parsed.reply || 'I had trouble with that — could you try again?').trim();
 if (_vqT) _vqT.answer = Date.now();
 
 if (typingEl && typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
-_agpAppendGethro(reply, parsed.action || null, { report: !!parsed.reply, quote: _agpEditQuote(parsed.quote) });
+var _liveRes = _liveAsk ? _agpLiveApply(parsed) : null;
+var _gDiv = _agpAppendGethro(reply, parsed.action || null, { report: !!parsed.reply, quote: _agpEditQuote(parsed.quote) });
+if (_liveRes) { _agpLiveTag(_gDiv, _liveRes); if (_liveRes.added || _liveRes.fixed || _agpEdit.quote) _agpMemMarkShow(true); }
 _gethroHistory.push({ role: 'assistant', content: reply });
 _convoAppendMessages(_gethroHistory);
 _agpChatAutosave('reply', { noVersion: true });
@@ -34150,6 +34607,7 @@ _vqRefreshStatus();
 function _agpFailureLine(err, savedOk) {
 var kept = savedOk ? ' Nothing you\u2019ve said is lost.' : ' Please keep this screen open so nothing you\u2019ve said is lost.';
 if (_agpChatIsSaved()) kept = ' Your words are kept in My Memories.';
+else if (_agpLiveWrote()) kept = ' Your memory on the left keeps what we have so far.';
 if (err && err.rateLimited) {
 var rl = _rlReasonText({ reason: err.reason, retry_after_s: err.retryAfterS, reset_in_minutes: err.resetInMinutes });
 var r = _rlNormReason(err.reason);
@@ -34370,6 +34828,175 @@ return t.slice(map[at], map[at + nq.length - 1] + 1).trim();
 
 
 
+
+
+
+
+var _agpLive = { hist: null, on: false, adds: 0, marks: [], applying: false, lastAt: 0 };
+function _agpLiveState() {
+if (_agpLive.hist !== _gethroHistory) _agpLive = { hist: _gethroHistory, on: false, adds: 0, marks: [], applying: false, lastAt: 0 };
+return _agpLive;
+}
+
+function _agpLiveEligible() {
+try {
+if (!_agpDockOpen()) return false;
+var pm = document.getElementById('panel-memories');
+if (!pm || !pm.classList.contains('active')) return false;
+var ta = document.getElementById('memAnswer');
+return !!ta && !_memIsChatText(ta.value || '');
+} catch (e) { logActivity('gethro_live_failed', 'check: ' + String(e && e.message || e).slice(0, 160), 'warn', 'GETHRO'); return false; }
+}
+function _agpLiveOn() { return _agpLive.hist === _gethroHistory && _agpLive.on; }
+function _agpLiveWrote() { return _agpLive.hist === _gethroHistory && _agpLive.adds > 0; }
+
+function _agpChatKept() { return _agpChatIsSaved() || _agpLiveWrote(); }
+
+function _agpLiveSkipChatSave(st, why) {
+if (_agpLive.hist !== st.hist || !_agpLive.on) return false;
+if (_agpLive.adds > 0) return true;
+return !/^(close|new_chat|tab:|hidden|edit_with_gethro)/.test(String(why || ''));
+}
+function _agpLivePlaceholder() {
+var ta = document.getElementById('memAnswer');
+if (!ta) return;
+if (ta._agpPh === undefined) ta._agpPh = ta.getAttribute('placeholder') || '';
+var want = _agpLiveEligible() ? 'Gethro writes your memory here as you talk. You can type here too.' : ta._agpPh;
+if (ta.getAttribute('placeholder') !== want) ta.setAttribute('placeholder', want);
+}
+
+function _agpLiveApply(parsed) {
+var out = { added: 0, fixed: 0, titled: false };
+if (!parsed || !(parsed.memory_add || parsed.memory_fix || parsed.memory_title)) return out;
+if (!_agpLiveEligible() || !_agpLiveOn()) {
+logActivity('gethro_live_skipped', 'written lines arrived but Add Memory is not beside the chat now, so nothing was written', 'info', 'GETHRO');
+return out;
+}
+try {
+var st = _agpLive, ta = document.getElementById('memAnswer');
+var text = ta.value || '';
+if (!text.trim()) text = '';
+var pieces = [];
+(Array.isArray(parsed.memory_fix) ? parsed.memory_fix : []).forEach(function(f) {
+var exact = _agpQuoteIn(f && f.find, text);
+if (!exact) { logActivity('gethro_live_fix_missed', 'a correction\u2019s words are not in the box now (typed over?), so it was left out', 'info', 'GETHRO'); return; }
+var at = text.indexOf(exact), rp = String((f && f.replace) || '');
+text = text.slice(0, at) + rp + text.slice(at + exact.length);
+if (rp.trim()) pieces.push([rp, at]);
+out.fixed++;
+});
+var how = '';
+if (parsed.memory_add && parsed.memory_add.text) {
+var add = String(parsed.memory_add.text).trim();
+var para = parsed.memory_add.paragraph === true;
+var anchor = parsed.memory_add.after ? _agpQuoteIn(parsed.memory_add.after, text) : '';
+var pos = anchor ? text.indexOf(anchor) + anchor.length : text.length;
+var before = text.slice(0, pos), after = text.slice(pos);
+var lead = !before.trim() ? '' : (/\n\s*$/.test(before) ? '' : (para ? '\n\n' : ' '));
+var tail = '';
+if (after) { if (/^\s*\n/.test(after)) tail = ''; else { after = after.replace(/^[ \t]+/, ''); tail = para ? '\n\n' : ' '; } }
+text = before + lead + add + tail + after;
+pieces.push([add, before.length + lead.length]);
+out.added = 1;
+how = anchor ? 'after a sentence' : (before.trim() ? 'at the end' : 'into the empty box');
+}
+if (out.added || out.fixed) {
+st.applying = true;
+try { ta.value = text; ta.dispatchEvent(new Event('input', { bubbles: true })); }
+finally { st.applying = false; }
+}
+var ti = document.getElementById('memTitle');
+if (parsed.memory_title && ti && !String(ti.value || '').trim()) {
+ti.value = String(parsed.memory_title);
+ti.dispatchEvent(new Event('input', { bubbles: true }));
+out.titled = true;
+}
+
+var marks = [];
+pieces.forEach(function(pc) {
+var i = text.indexOf(pc[0], Math.max(0, pc[1] - 40));
+if (i < 0) i = text.indexOf(pc[0]);
+if (i >= 0) marks.push({ a: i, b: i + pc[0].length, w: pc[0] });
+});
+st.marks = marks;
+st.adds += out.added + out.fixed + (out.titled ? 1 : 0);
+st.lastAt = Date.now();
+if (!_agpEdit.on && (ta.value || '').trim()) _agpEditSet(true);
+var words = ((ta.value || '').match(/\S+/g) || []).length;
+logActivity('gethro_live_written', (out.added ? 'added ' + String(parsed.memory_add.text).length + ' chars ' + how : 'nothing added') + ', ' + out.fixed + ' correction(s)' + (out.titled ? ', title set' : '') + ', memory now ' + words + ' words' + (_memEditEntryId ? ' (saved memory)' : ' (new memory)'), 'info', 'GETHRO');
+} catch (e) {
+logActivity('gethro_live_failed', 'writing into the memory: ' + String(e && e.message || e).slice(0, 200), 'error', 'GETHRO');
+notifyDev('error', 'GETHRO', 'Gethro could not write into the memory box: ' + String(e && e.message || e).slice(0, 160));
+}
+return out;
+}
+
+function _agpLiveTag(div, res) {
+if (!div || !res || !(res.added || res.fixed || res.titled)) return;
+var b = document.createElement('button');
+b.type = 'button';
+b.className = 'agp-wrote';
+b.textContent = res.fixed && !res.added ? 'Corrected in your memory' : (res.added ? 'Added to your memory' : 'Title added to your memory');
+b.setAttribute('aria-label', b.textContent + '. Show it');
+b.addEventListener('click', function() { _agpMemMarkShow('page'); logActivity('gethro_live_shown', 'the person clicked ' + b.textContent, 'info', 'GETHRO'); });
+var rr = div.querySelector('.lt-report-row, [data-report]');
+if (rr && rr.parentNode === div) div.insertBefore(b, rr); else div.appendChild(b);
+}
+
+function _agpLiveEndArchive() {
+var cid = _agpConversationId;
+if (!cid) return;
+_agpConversationId = null;
+Promise.resolve().then(function() { return memAutosaveFlush(6000); }).catch(function(e) {
+logActivity('gethro_live_failed', 'saving the memory at the end of the chat: ' + String(e && e.message || e).slice(0, 160), 'warn', 'GETHRO');
+}).then(function() {
+var id = _memEditEntryId || (_as && _as.id) || null;
+if (!id) { logActivity('gethro_live_archive', 'the memory Gethro wrote is not saved yet, so the chat recording was not linked to it', 'warn', 'GETHRO'); return; }
+return _agpCommitConversation(cid, id).then(function() { logActivity('gethro_live_archive', 'chat recording linked to the memory Gethro wrote', 'info', 'GETHRO'); });
+}).catch(function(e) { logActivity('agp_archive_warn', 'link to the memory Gethro wrote: ' + String(e && e.message || e), 'warn', 'AGP_ARCHIVE'); });
+}
+
+
+
+
+
+
+async function _agpFreshForMemory(why) {
+var res = { fresh: false, keptWhy: '' };
+try {
+if (!_agpHasUnsavedTalk()) { res.fresh = true; return res; }
+if (!_agpChatKept()) {
+try { await _mvWait(_agpChatAutosave('edit_with_gethro', { force: true }), 8000); }
+catch (eS) { logActivity('gethro_chat_autosave_failed', why + ': ' + String(eS && eS.message || eS).slice(0, 160), 'warn', 'GETHRO'); }
+}
+if (!_agpChatKept()) {
+res.keptWhy = _agpSaveWhyNot();
+logActivity('gethro_fresh_chat_kept', why + ': the earlier chat could not be saved (' + res.keptWhy + '), so it stays and no new chat starts (' + _agpUserWordCount() + ' words)', 'warn', 'GETHRO');
+return res;
+}
+var wrote = _agpLiveWrote();
+var where = wrote ? 'in the memory Gethro wrote' : 'as \u201c' + String(_agpChat.title || '').slice(0, 60) + '\u201d';
+_agpStopMic();
+gethroStopSpeaking('edit_with_gethro');
+if (wrote) _agpLiveEndArchive(); else _agpEndConversationArchive();
+_convoClose(wrote);
+_gethroHistory = [];
+_agpPendingMemoryConvo = false;
+_agpMemoryMode = false;
+_agpUpdateSaveBar();
+logActivity('gethro_fresh_chat', why + ': the earlier chat is kept ' + where + ', and a new chat starts about this memory', 'info', 'GETHRO');
+res.fresh = true;
+} catch (e) {
+logActivity('gethro_fresh_chat_failed', why + ': ' + String(e && e.message || e).slice(0, 200), 'error', 'GETHRO');
+notifyDev('error', 'GETHRO', 'Edit with Gethro could not start a new chat: ' + String(e && e.message || e).slice(0, 160));
+}
+return res;
+}
+
+
+
+
+
 var _agpDockMq = null;
 try { _agpDockMq = window.matchMedia ? window.matchMedia('(min-width: 1100px) and (hover: hover) and (pointer: fine)') : null; } catch (eMq) { _agpDockMq = null; setTimeout(function() { logActivity('gethro_panel_layout_failed', 'cannot read the screen size, so Gethro stays a sheet: ' + String(eMq && eMq.message || eMq), 'warn', 'GETHRO'); }, 0); }
 function _agpDockAllowed() { return !!(_agpDockMq && _agpDockMq.matches) && !document.documentElement.classList.contains('android-app'); }
@@ -34384,6 +35011,7 @@ root.classList.toggle('agp-dock', ok);
 root.classList.toggle('agp-docked', open);
 if (p && p.getAttribute('aria-modal') !== (open ? 'false' : 'true')) p.setAttribute('aria-modal', open ? 'false' : 'true');
 if (!open && document.getElementById('memQuoteLayer')) _agpMemMarkClear();
+_agpLivePlaceholder();
 var pOpen = !!(p && p.classList.contains('open'));
 var state = (ok ? 'side' : 'sheet') + (pOpen ? ' open' : '');
 if (state === _agpDockWas) return;
@@ -34403,11 +35031,15 @@ if (l && l.parentNode) l.parentNode.removeChild(l);
 }
 function _agpMemMarkShow(reveal) {
 var ta = document.getElementById('memAnswer');
-if (!ta || !_agpDockOpen() || !_agpEdit.on) { _agpMemMarkClear(); return; }
+if (!ta || !_agpDockOpen()) { _agpMemMarkClear(); return; }
 var text = ta.value || '';
-var exact = _agpEdit.quote ? _agpQuoteIn(_agpEdit.quote, text) : '';
+
+var runs = [];
+if (_agpLive.hist === _gethroHistory) (_agpLive.marks || []).forEach(function(m) { if (m && text.slice(m.a, m.b) === m.w) runs.push([m.a, m.b, 1]); });
+var exact = (_agpEdit.on && _agpEdit.quote) ? _agpQuoteIn(_agpEdit.quote, text) : '';
 var at = exact ? text.indexOf(exact) : -1;
-if (at < 0) { _agpMemMarkClear(); return; }
+if (at >= 0) runs.push([at, at + exact.length, 2]);
+if (!runs.length) { _agpMemMarkClear(); return; }
 var wrap = ta.parentElement;
 if (!wrap) return;
 _agpMemMarkWire(ta);
@@ -34421,13 +35053,25 @@ l.style.top = (ta.offsetTop + ta.clientTop) + 'px';
 l.style.width = ta.clientWidth + 'px';
 l.style.height = ta.clientHeight + 'px';
 l.textContent = '';
-l.appendChild(document.createTextNode(text.slice(0, at)));
-var mk = document.createElement('mark'); mk.className = 'mem-quote-mark'; mk.textContent = exact;
+var kind = new Uint8Array(text.length);
+runs.forEach(function(r) { for (var i = r[0]; i < r[1] && i < text.length; i++) if (kind[i] < r[2]) kind[i] = r[2]; });
+var first = { 1: null, 2: null }, i0 = 0;
+for (var i = 1; i <= text.length; i++) {
+if (i < text.length && kind[i] === kind[i0]) continue;
+var piece = text.slice(i0, i), k = kind[i0];
+if (!k) l.appendChild(document.createTextNode(piece));
+else {
+var mk = document.createElement('mark'); mk.className = k === 2 ? 'mem-quote-mark' : 'mem-new-mark'; mk.textContent = piece;
 l.appendChild(mk);
-l.appendChild(document.createTextNode(text.slice(at + exact.length) + '\n'));
-if (reveal) {
-var y = mk.offsetTop - (parseFloat(cs.paddingTop) || 0) - 24;
-if (mk.offsetTop < ta.scrollTop + 8 || mk.offsetTop + mk.offsetHeight > ta.scrollTop + ta.clientHeight - 8) ta.scrollTop = Math.max(0, y);
+if (!first[k]) first[k] = mk;
+}
+i0 = i;
+}
+l.appendChild(document.createTextNode('\n'));
+var target = first[2] || first[1];
+if (reveal && target) {
+var y = target.offsetTop - (parseFloat(cs.paddingTop) || 0) - 24;
+if (target.offsetTop < ta.scrollTop + 8 || target.offsetTop + target.offsetHeight > ta.scrollTop + ta.clientHeight - 8) ta.scrollTop = Math.max(0, y);
 if (reveal === 'page') { try { ta.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (eSv) { logActivity('gethro_panel_layout_failed', 'smooth scroll to the memory box: ' + String(eSv && eSv.message || eSv), 'info', 'GETHRO'); ta.scrollIntoView(false); } }
 }
 l.scrollTop = ta.scrollTop;
@@ -34436,7 +35080,7 @@ function _agpMemMarkWire(ta) {
 if (ta._agpMarkWired) return;
 ta._agpMarkWired = true;
 ta.addEventListener('scroll', function() { var l = document.getElementById('memQuoteLayer'); if (l) l.scrollTop = ta.scrollTop; });
-ta.addEventListener('input', function() { if (document.getElementById('memQuoteLayer')) _agpMemMarkClear(); });
+ta.addEventListener('input', function() { if (_agpLive.applying) return; _agpLive.marks = []; if (document.getElementById('memQuoteLayer')) _agpMemMarkClear(); });
 try { new ResizeObserver(function() { if (document.getElementById('memQuoteLayer')) _agpMemMarkShow(false); }).observe(ta); }
 catch (eRo) { logActivity('gethro_panel_layout_failed', 'no ResizeObserver, the shading follows window resizes only: ' + String(eRo && eRo.message || eRo), 'info', 'GETHRO'); window.addEventListener('resize', function() { if (document.getElementById('memQuoteLayer')) _agpMemMarkShow(false); }); }
 }
@@ -36154,6 +36798,7 @@ var _mpViewerId   = null;
 var _mpLabels     = {};
 var _mpLabelCache = {};
 var _mpLabelReq   = 0;
+var _mpLabelsPending = false;
 var _mpLabelWarned = false;
 var _mpSuppressClick = false;
 
@@ -36272,6 +36917,7 @@ if (_keep && _keep.viewer && !_mpPeople.some(function(p) { return p.id === _keep
 _mpHiId       = _keep ? _keep.hi : null;
 _mpLabels     = {};
 _mpLabelCache = {};
+_mpLabelsPending = true;
 _mpLabelWarned = false;
 
 await _mpRender(function() {
@@ -36307,14 +36953,17 @@ async function _mpSetViewer(id) {
 var req = ++_mpLabelReq;
 _mpViewerId = id;
 _mpLabels = (id && _mpLabelCache[id]) ? _mpLabelCache[id].labels : {};
+_mpLabelsPending = !(id && _mpLabelCache[id]);
 _mpDrawNodes(); _mpUpdateChip();
 try {
 var r = await _mpFetchLabels(id);
 if (req !== _mpLabelReq) return;
+_mpLabelsPending = false;
 _mpLabels = r.labels;
 if (r.viewerId) _mpViewerId = r.viewerId;
 } catch(e) {
 if (req !== _mpLabelReq) return;
+_mpLabelsPending = false;
 _mpLabels = {};
 dbgWarn('PEOPLE', 'Labels failed: ' + e.message);
 logActivity('people_warn', 'labels: ' + String(e && e.message || e), 'warn', 'PEOPLE');
@@ -40080,7 +40729,9 @@ textEl.appendChild(nameEl);
 var relEl = document.createElement('div');
 relEl.style.cssText = 'font-size:0.74rem;color:var(--text-light);margin-top:1px';
 var relTxt = _mpLabelFor(person) || '';
-relEl.textContent = relTxt || (BUCKET_LABELS[person.bucket] || '');
+
+
+relEl.textContent = relTxt || ((_mpLabelsPending && person.bucket === 'family' && !person.is_owner) ? '\u00a0' : (BUCKET_LABELS[person.bucket] || ''));
 if (!(person.bucket === 'family' || person.is_owner)) relEl.textContent += ' \u00b7 not in your tree';
 textEl.appendChild(relEl);
 row.appendChild(textEl);
@@ -40312,28 +40963,48 @@ var _mpProfilePersonId = null;
 
 
 
+
+
+
+
+
+
 async function _mpLinkEntryToPeople(entryId, peopleTag) {
-if (!currentUser || !entryId || !peopleTag || !_mpPeople.length) return;
-var names = peopleTag.split(',').map(function(n) { return n.trim().toLowerCase(); }).filter(Boolean);
-if (!names.length) return;
-var headers = getAuthHeaders();
+if (!currentUser || !entryId || !_mpPeople.length) return;
+var names = String(peopleTag || '').split(',').map(function(n) { return n.trim().toLowerCase(); }).filter(Boolean);
+var ids = [];
 _mpPeople.forEach(function(person) {
 var personLower = (person.name || '').toLowerCase();
 var personFirst = personLower.split(' ')[0];
 var matched = names.some(function(n) {
 return n === personLower || (personFirst.length >= 4 && n.includes(personFirst));
 });
-if (!matched) return;
-
-fetch(DB_ENTRY_PEOPLE_URL, {
-method: 'POST',
-headers: Object.assign({}, headers, {
-'Content-Type': 'application/json',
-'Prefer': 'resolution=ignore-duplicates,return=minimal',
-}),
-body: JSON.stringify({ user_id: currentUser.id, entry_id: entryId, person_id: person.id }),
-}).catch(function(e) { dbgWarn('PEOPLE', '_mpLinkEntryToPeople error:', e.message); });
+if (matched && person.id && ids.indexOf(person.id) < 0) ids.push(person.id);
 });
+var headers = getAuthHeaders(), step = 'remove';
+try {
+var delUrl = DB_ENTRY_PEOPLE_URL + '?entry_id=eq.' + encodeURIComponent(entryId) + '&user_id=eq.' + currentUser.id +
+(ids.length ? '&person_id=not.in.(' + ids.map(encodeURIComponent).join(',') + ')' : '');
+var rd = await fetch(delUrl, { method: 'DELETE', headers: Object.assign({}, headers, { 'Prefer': 'return=minimal' }) });
+if (!rd.ok) throw new Error('HTTP ' + rd.status);
+if (ids.length) {
+step = 'add';
+var ra = await fetch(DB_ENTRY_PEOPLE_URL + '?on_conflict=entry_id,person_id', {
+method: 'POST',
+headers: Object.assign({}, headers, { 'Content-Type': 'application/json', 'Prefer': 'resolution=ignore-duplicates,return=minimal' }),
+body: JSON.stringify(ids.map(function(pid) { return { user_id: currentUser.id, entry_id: entryId, person_id: pid }; }))
+});
+if (!ra.ok) throw new Error('HTTP ' + ra.status);
+}
+} catch (e) {
+var why = String(e && e.message || e).slice(0, 120);
+if (_isNetCutErr(e)) { logActivity('people_link_retry_later', String(entryId).slice(0, 8) + ' ' + step + ': ' + why, 'info', 'PEOPLE'); return; }
+logActivity('people_link_failed', String(entryId).slice(0, 8) + ' ' + step + ' (' + ids.length + ' people): ' + why, 'error', 'PEOPLE');
+notifyDev('error', 'PEOPLE', 'people links for a memory could not be updated (' + step + '): ' + why);
+var me = (entries || []).find(function(x) { return x.id === entryId; });
+var nm = me ? String(me.title || me.answer || '').replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+toast('The people on ' + (nm ? '\u201c' + nm + '\u201d' : 'that memory') + ' were saved, but their links in My People could not be updated just now. Save the memory again to retry.', 7000);
+}
 }
 
 function mpOpenProfile(personId) {
@@ -44436,7 +45107,7 @@ var groupKey = ch || '(No chapter)';
 if (groupKey !== lastChapter) {
 lastChapter = groupKey;
 var groupLabel = ch ? ch : '\u2014 No chapter assigned';
-html += '<tr class="bbo-chap-sep"><td colspan="4">' + escHtml(groupLabel) + '</td></tr>';
+html += '<tr class="bbo-chap-sep"><td colspan="5">' + escHtml(groupLabel) + '</td></tr>';
 }
 
 var titleText = e.title || e.question || 'Untitled';
@@ -44594,6 +45265,7 @@ var _bboT0 = Date.now();
 
 
 var _bboNext = 0, _bboDone = 0, _bboTotal = ids.length;
+var _bboReal = 0, _bboPlace = 0;
 async function _bboSaveOne(id) {
 var patch = Object.assign({}, _bboEdits[id]);
 var row = document.querySelector('[data-entry-id="' + id + '"]');
@@ -44617,6 +45289,7 @@ if (row) Array.prototype.forEach.call(row.querySelectorAll('[data-orig]'), funct
 delete _bboEdits[id];
 if (row) Array.prototype.forEach.call(row.querySelectorAll('.bbo-dirty'), function(x) { x.classList.remove('bbo-dirty'); });
 saved++;
+if (Object.keys(patch).some(function(k) { return k !== 'sort_order'; })) _bboReal++; else _bboPlace++;
 } else {
 failed++;
 dbgErr('BULK', 'PATCH failed for entry ' + id + ': ' + res.status);
@@ -44644,7 +45317,11 @@ if (statusEl) statusEl.textContent = saved + ' saved, ' + failed + ' not saved b
 toast(failed + (failed === 1 ? ' memory was' : ' memories were') + ' not saved because ' + why + '. Your changes are still on screen.', 6000);
 logActivity('bulk_book_save_failed', failed + ' of ' + ids.length + ' not saved (' + why + ')', 'warn', 'BULK');
 } else {
-toast(saved + ' memor' + (saved === 1 ? 'y' : 'ies') + ' updated \u2713');
+
+
+var _bboMsg = _bboReal ? (_bboReal + ' memor' + (_bboReal === 1 ? 'y' : 'ies') + ' updated') : '';
+if (_bboPlace) _bboMsg += (_bboMsg ? ', and the book order saved' : 'Book order saved');
+toast((_bboMsg || (saved + ' memor' + (saved === 1 ? 'y' : 'ies') + ' updated')) + ' \u2713');
 _invalidateSortCache();
 if (document.getElementById('panel-dashboard').classList.contains('active')) renderDashboard();
 if (document.getElementById('panel-entries').classList.contains('active')) renderReviewEntries();
@@ -44738,7 +45415,7 @@ on('themeBtn',      'click', toggleTheme);
 on('editProfileBtn',       'click', showEditProfile);
 on('profileEditCloseBtn',  'click', closeEditProfile);
 on('profileEditCancelBtn', 'click', closeEditProfile);
-document.addEventListener('keydown', function(ev) { var o = document.getElementById('profileEditOverlay'); if (ev.key === 'Escape' && o && o.style.display && o.style.display !== 'none') closeEditProfile(); });
+document.addEventListener('keydown', function(ev) { var o = document.getElementById('profileEditOverlay'); if (ev.key === 'Escape' && o && o.style.display && o.style.display !== 'none') { ev.preventDefault(); ev.stopPropagation(); closeEditProfile(); } }, true);
 on('profileEditSaveBtn',   'click', saveProfileEdit);
 on('profileModeSelf',      'click', function() { _profileUpdateModeBtns('self'); });
 on('profileModeOther',     'click', function() { _profileUpdateModeBtns('other'); setTimeout(function() { var el = document.getElementById('profileSubjectName'); if (el) el.focus(); }, 100); });
