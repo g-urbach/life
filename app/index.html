@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en-AU">
 <head>
 <meta charset="UTF-8">
-<meta name="lifetold-version" content="v7.513">
+<meta name="lifetold-version" content="v7.514">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -573,6 +573,10 @@ border-bottom: 0.5px solid #c9a96e;
 padding-bottom: 2mm;
 }
 .book-interior p { margin-bottom: 4mm; }
+
+.book-interior .book-photo { margin: 4mm 0 5mm; text-align: center; break-inside: avoid; }
+.book-interior .book-photo img { max-width: 100%; max-height: 95mm; border-radius: 2px; }
+.book-interior .book-photo-cap { font-size: 8.5pt; font-style: italic; color: #8b7355; margin-top: 1.5mm; line-height: 1.4; }
 .book-interior .page-num {
 position: absolute; bottom: 10mm;
 width: calc(100% - 35mm);
@@ -3552,6 +3556,19 @@ flex-wrap: wrap;
 .bbo-select { min-width: 110px; }
 .bbo-title-cell { max-width: 120px; }
 }
+
+@media (max-width: 600px) {
+.bbo-table { table-layout: fixed; width: 100%; }
+.bbo-table thead th { padding: 8px 6px; white-space: normal; }
+.bbo-table thead th:nth-child(1) { width: 24px !important; }
+.bbo-table thead th:nth-child(2) { width: 36% !important; }
+.bbo-table thead th:nth-child(4) { width: 34% !important; }
+.bbo-table thead th:nth-child(5) { width: 30% !important; }
+.bbo-table td { padding: 6px; }
+.bbo-select { min-width: 0; max-width: 100%; width: 100%; text-overflow: ellipsis; }
+.bbo-input { min-width: 0; }
+.bbo-title-cell { max-width: none; }
+}
 </style>
 <style id="ltStartCss">
 
@@ -6351,7 +6368,7 @@ Tap <strong style="color:white">Share</strong> &#11014; then <strong style="colo
 
 
 
-const APP_VERSION = 'v7.513';
+const APP_VERSION = 'v7.514';
 
 
 
@@ -7586,6 +7603,176 @@ return /Failed to fetch|Load failed|NetworkError|network error|fetch is aborted|
 function _pageAway() {
 return document.visibilityState === 'hidden' || navigator.onLine === false;
 }
+
+
+
+
+
+
+
+var _heldFlushing = false;
+function _heldKey() { return currentUser && currentUser.id ? 'lt_held_edits_' + currentUser.id : ''; }
+function _heldRead() {
+var k = _heldKey(); if (!k) return {};
+try { var o = JSON.parse(localStorage.getItem(k) || '{}'); return (o && typeof o === 'object') ? o : {}; }
+catch (e) { logActivity('held_edit_read_failed', String(e && e.message || e).slice(0, 120), 'warn', 'MEM'); return {}; }
+}
+function _heldWrite(o) {
+var k = _heldKey(); if (!k) return false;
+try { if (Object.keys(o).length) localStorage.setItem(k, JSON.stringify(o)); else localStorage.removeItem(k); return true; }
+catch (e) { notifyDev('error', 'MEM', 'held edit not kept on the device: ' + String(e && e.message || e).slice(0, 120)); logActivity('held_edit_write_failed', String(e && e.message || e).slice(0, 160), 'error', 'MEM'); return false; }
+}
+
+function _heldIsOffline(err) { return navigator.onLine === false || _isNetCutErr(err); }
+
+function _heldKeep(entryId, fields, before, kind) {
+var all = _heldRead(), had = all[entryId];
+var e = (entries || []).find(function(x) { return x.id === entryId; });
+
+var start = (had && had.before) || before || (e ? Object.assign({}, e) : null);
+all[entryId] = { fields: Object.assign({}, had && had.fields, fields), before: start, kind: kind || 'edit', at: (had && had.at) || new Date().toISOString() };
+if (!_heldWrite(all)) return false;
+if (e) Object.keys(fields).forEach(function(f) { e[f] = fields[f]; });
+logActivity('held_edit_kept', (kind || 'edit') + ' ' + String(entryId).slice(0, 8) + ', fields ' + Object.keys(fields).join(','), 'info', 'MEM');
+return true;
+}
+var HELD_OFFLINE_TEXT = 'You\u2019re offline, so I\u2019ve kept your change on this device. It will save by itself when you\u2019re back online.';
+
+function _saveErrText(err) {
+if (_heldIsOffline(err)) return 'You\u2019re offline, so that wasn\u2019t saved. Please try again when you\u2019re back online.';
+return 'That couldn\u2019t be saved just now. Please try again.';
+}
+
+function _heldApplyLocal() {
+var all = _heldRead();
+Object.keys(all).forEach(function(id) { var e = (entries || []).find(function(x) { return x.id === id; }); if (e && all[id] && all[id].fields) Object.keys(all[id].fields).forEach(function(f) { e[f] = all[id].fields[f]; }); });
+}
+
+
+
+
+
+
+var HELD_CMP = ['answer', 'title', 'era', 'location', 'people', 'chapter', 'date', 'reference', 'reference_url'];
+function _heldSameContent(a, b) {
+if (!a || !b) return false;
+var n = function(v) { return (v === null || v === undefined) ? '' : String(v); };
+return HELD_CMP.every(function(f) { return n(a[f]) === n(b[f]); });
+}
+function _heldName(h) {
+var b = (h && h.before) || {}, f = (h && h.fields) || {};
+var t = String(b.title || f.title || b.answer || f.answer || '').replace(/\s+/g, ' ').trim();
+return t.length > 40 ? t.slice(0, 40).replace(/\s+\S*$/, '') + '\u2026' : t;
+}
+async function _heldFlush(why) {
+if (_heldFlushing || !currentUser || navigator.onLine === false) return;
+var all = _heldRead(), ids = Object.keys(all);
+if (!ids.length) return;
+_heldFlushing = true;
+var sent = 0, kept = 0, dropped = 0, newer = [], gone = [];
+var auth = function(extra) { return Object.assign({}, getAuthHeaders(), extra || {}); };
+var later = function(id, st) { kept++; logActivity('held_edit_retry_later', String(id).slice(0, 8) + ': HTTP ' + st, 'warn', 'MEM'); };
+var refused = function(id, st, what) {
+dropped++; delete all[id];
+notifyDev('error', 'MEM', 'held edit refused by the server (' + what + '): HTTP ' + st + ' (' + String(id).slice(0, 8) + ')');
+logActivity('held_edit_refused', String(id).slice(0, 8) + ' ' + what + ': HTTP ' + st, 'error', 'MEM');
+};
+var isLater = function(st) { return st === 401 || st === 403 || st >= 500; };
+try {
+for (var i = 0; i < ids.length; i++) {
+var id = ids[i], h = all[id];
+if (!h || !h.fields) { delete all[id]; continue; }
+try {
+
+var g = await fetch(DB_URL + '?id=eq.' + id + '&user_id=eq.' + currentUser.id + '&select=*', { method: 'GET', headers: auth() });
+if (!g.ok) { if (isLater(g.status)) later(id, g.status); else refused(id, g.status, 'read'); continue; }
+var rows = await g.json(), srv = rows && rows[0];
+if (!srv) { gone.push(_heldName(h)); delete all[id]; logActivity('held_edit_gone', String(id).slice(0, 8) + ': the memory is no longer there; kept change dropped', 'info', 'MEM'); continue; }
+
+var base = h.before ? (h.before.updated_at || null) : undefined;
+var same = base !== undefined && ((srv.updated_at || null) === base || _heldSameContent(srv, h.before));
+if (!same) {
+newer.push(_heldName(h)); delete all[id];
+logActivity('held_edit_superseded', String(id).slice(0, 8) + ': saved again since the change was kept (' + (h.before ? 'stamp ' + String(base).slice(0, 19) + ' -> ' + String(srv.updated_at).slice(0, 19) : 'no starting point') +
+', kept at ' + String(h.at || '').slice(0, 19) + '); kept change dropped, newer version kept', 'info', 'MEM');
+continue;
+}
+
+if ('answer' in h.fields) {
+try { await _mvWait(memVersionSnapshot(Object.assign({}, srv), MV_LABEL['edited'], 'user')); }
+catch (eV) { logActivity('version_snapshot_failed', 'held edit: ' + String(eV && eV.message || eV).slice(0, 120), 'warn', 'MEM'); }
+}
+var res = await fetch(DB_URL + '?id=eq.' + id + '&user_id=eq.' + currentUser.id + '&' + _asCond(srv.updated_at || null) + '&select=updated_at', {
+method: 'PATCH', headers: auth({ 'Content-Type': 'application/json', 'Prefer': 'return=representation' }), body: JSON.stringify(h.fields)
+});
+if (res.ok) {
+var back = null; try { back = await res.json(); } catch (eJ) { back = null; }
+if (Array.isArray(back) && !back.length) {
+newer.push(_heldName(h)); delete all[id];
+logActivity('held_edit_superseded', String(id).slice(0, 8) + ': saved again while sending; kept change dropped, newer version kept', 'info', 'MEM');
+continue;
+}
+sent++; delete all[id];
+var ce = (entries || []).find(function(x) { return x.id === id; });
+if (ce && back && back[0] && back[0].updated_at) ce.updated_at = back[0].updated_at;
+if ('chapter' in h.fields) { try { await _photosFollow(id, h.fields.chapter, 'held', h.before ? (h.before.chapter || null) : undefined); } catch (eF) { logActivity('photos_follow_failed', String(eF && eF.message || eF).slice(0, 120), 'warn', 'BULK'); } }
+} else if (isLater(res.status)) later(id, res.status);
+else refused(id, res.status, 'save');
+} catch (eS) {
+kept++;
+if (!_heldIsOffline(eS)) { notifyDev('error', 'MEM', 'held edit send failed: ' + String(eS && eS.message || eS).slice(0, 120)); logActivity('held_edit_send_failed', String(eS && eS.message || eS).slice(0, 160), 'error', 'MEM'); }
+else logActivity('held_edit_retry_later', String(id).slice(0, 8) + ': ' + String(eS && eS.message || eS).slice(0, 60), 'info', 'MEM');
+}
+}
+_heldWrite(all);
+var dn = dropped + newer.length + gone.length;
+if (sent || dn) logActivity('held_edit_flush', (why || '') + ': ' + sent + ' sent, ' + kept + ' kept, ' + newer.length + ' saved again since (dropped), ' + gone.length + ' gone, ' + dropped + ' refused', dropped ? 'warn' : 'info', 'MEM');
+if (sent) toast(sent === 1 ? 'You\u2019re back online, and your change has been saved \u2713' : 'You\u2019re back online, and your ' + sent + ' changes have been saved \u2713', 5000);
+var q = function(t) { return t ? '\u201c' + t + '\u201d' : 'a memory'; };
+if (newer.length === 1) toast('The change you made offline to ' + q(newer[0]) + ' wasn\u2019t used, because that memory was saved again after the connection dropped. The newer version is kept.', 8000);
+else if (newer.length > 1) toast(newer.length + ' changes you made offline weren\u2019t used, because those memories were saved again after the connection dropped. The newer versions are kept.', 8000);
+if (gone.length === 1) toast('The change you made offline to ' + q(gone[0]) + ' couldn\u2019t be saved, because that memory is no longer there.', 7000);
+else if (gone.length > 1) toast(gone.length + ' changes you made offline couldn\u2019t be saved, because those memories are no longer there.', 7000);
+if (dropped) toast(dropped === 1 ? 'One change you made offline couldn\u2019t be saved, because LifeTold refused it. It has been reported.' : dropped + ' changes you made offline couldn\u2019t be saved, because LifeTold refused them. They have been reported.', 7000);
+if (dn) {
+try { await loadEntries(); _refreshActivePanel(); } catch (eR) { logActivity('held_edit_reload_failed', String(eR && eR.message || eR).slice(0, 120), 'warn', 'MEM'); }
+}
+} finally { _heldFlushing = false; }
+}
+window.addEventListener('online', function() { setTimeout(function() { _heldFlush('online'); }, 1500); });
+
+
+
+
+
+
+
+
+
+async function _photosFollow(parentId, chapter, why, fromChapter) {
+if (!currentUser || !parentId) return 0;
+if (fromChapter === undefined) { logActivity('photos_follow_skipped', String(parentId).slice(0, 8) + ': old chapter not known (' + (why || '') + ')', 'warn', 'BULK'); return 0; }
+var ch = chapter || null, was = fromChapter || null;
+if (ch === was) return 0;
+var kids = (entries || []).filter(function(x) { return x.parent_entry_id === parentId && (x.chapter || null) === was; });
+if (!kids.length) return 0;
+var res = await fetch(DB_URL + '?parent_entry_id=eq.' + parentId + '&user_id=eq.' + currentUser.id + '&' + (was === null ? 'or=(chapter.is.null,chapter.eq.)' : 'chapter=eq.' + encodeURIComponent(was)) + '&select=id', {
+method: 'PATCH',
+headers: Object.assign({}, getAuthHeaders(), { 'Content-Type': 'application/json', 'Prefer': 'return=representation' }),
+body: JSON.stringify({ chapter: ch })
+});
+if (!res.ok) {
+notifyDev('error', 'BULK', 'photos did not follow their memory: HTTP ' + res.status);
+logActivity('photos_follow_failed', String(parentId).slice(0, 8) + ': HTTP ' + res.status + ' (' + (why || '') + ')', 'error', 'BULK');
+return 0;
+}
+var rows = null; try { rows = await res.json(); } catch (eJ) { rows = null; }
+var moved = Array.isArray(rows) ? rows.map(function(r) { return r && r.id; }) : kids.map(function(k) { return k.id; });
+(entries || []).forEach(function(k) { if (k.parent_entry_id === parentId && moved.indexOf(k.id) >= 0) k.chapter = ch; });
+var left = (entries || []).filter(function(x) { return x.parent_entry_id === parentId && (x.chapter || null) !== ch; }).length;
+logActivity('photos_follow', moved.length + ' row' + (moved.length === 1 ? '' : 's') + ' of ' + String(parentId).slice(0, 8) + ' moved with it' + (left ? ', ' + left + ' left where they were put' : '') + ' (' + (why || '') + ')', 'info', 'BULK');
+return moved.length;
+}
 function _logOutboxCount() {
 var raw = localStorage.getItem('lt_log_outbox') || '';
 return (raw.match(/"client_event_id"/g) || []).length;
@@ -8084,7 +8271,7 @@ function spRecentre() { _spFitTree(); }
 
 
 
-var _spTreeMode = false, _spTreeModeWired = false, _spCentre = null, _spIgnoreScrollUntil = 0, _spFbIsOpen = false;
+var _spTreeMode = false, _spTreeModeWired = false, _spCentre = null, _spIgnoreScrollUntil = 0, _spFbIsOpen = false, _spNoteOpenedByVisitor = false;
 
 function _spRecordCentre() {
 if (!_spTreeMode || Date.now() < _spIgnoreScrollUntil) return;
@@ -8231,13 +8418,24 @@ if (_spPhone) noteBtn.classList.add('sp-note-new'); else noteBtn.classList.remov
 noteBtn.style.display = 'inline-flex';
 } else if (pop) { pop.style.display = 'none'; }
 
+_spNoteOpenedByVisitor = false;
 if (_spTreeModeWired) return;
 _spTreeModeWired = true;
 function on(id, evt, fn) { var el = document.getElementById(id); if (el) el.addEventListener(evt, fn); }
 on('spFbFab', 'click', _spFbOpen);
 on('shareFbCloseBtn', 'click', _spFbClose);
 on('spFbBackdrop', 'click', _spFbClose);
-on('spNoteBtn', 'click', function() { var p = document.getElementById('spNotePop'); if (p) p.style.display = (p.style.display === 'none' ? 'block' : 'none'); this.classList.remove('sp-note-new'); });
+on('spNoteBtn', 'click', function() { var p = document.getElementById('spNotePop'); if (p) { p.style.display = (p.style.display === 'none' ? 'block' : 'none'); _spNoteOpenedByVisitor = (p.style.display === 'block'); } this.classList.remove('sp-note-new'); });
+
+
+var _spNarrowFix = function() {
+if (!_spTreeMode || _spNoteOpenedByVisitor) return;
+if (!(window.matchMedia && window.matchMedia('(max-width: 700px)').matches)) return;
+var p = document.getElementById('spNotePop'), b = document.getElementById('spNoteBtn');
+if (p && p.style.display === 'block') { p.style.display = 'none'; if (b) b.classList.add('sp-note-new'); }
+};
+window.addEventListener('resize', _spNarrowFix);
+window.addEventListener('orientationchange', _spNarrowFix);
 on('spFindBtn', 'click', function() {
 if (!(window.matchMedia && window.matchMedia('(max-width: 700px)').matches)) return;
 var p = document.getElementById('spNotePop'); if (p) p.style.display = 'none';
@@ -12277,7 +12475,7 @@ if (agpLog) agpLog.innerHTML = '';
 
 
 try { memResetForm(); } catch (eR) { logActivity('sign_out_tidy_failed', 'memory box: ' + String(eR && eR.message || eR).slice(0, 120), 'warn', 'AUTH'); }
-try { _bookDetailsDirty = false; _bboEdits = {}; _mpV2Hide(); } catch (eF) { logActivity('sign_out_tidy_failed', 'forms: ' + String(eF && eF.message || eF).slice(0, 120), 'warn', 'AUTH'); }
+try { _bookDetailsDirty = false; _bboEdits = {}; _mpV2Hide(); _scInit(); } catch (eF) { logActivity('sign_out_tidy_failed', 'forms: ' + String(eF && eF.message || eF).slice(0, 120), 'warn', 'AUTH'); }
 } catch (e) { notifyDev('warn', 'AUTH', 'signOut tidy-up failed (continuing): ' + (e && e.message || e)); }
 var _soTimedOut = false;
 try {
@@ -12361,6 +12559,8 @@ const res = await fetch(DB_URL + '?user_id=eq.' + currentUser.id + '&order=times
 if (!res.ok) { handleAuthError(res); return; }
 const data = await res.json();
 entries = _withoutPutAway(data || []);
+try { _heldApplyLocal(); if (Object.keys(_heldRead()).length) setTimeout(function() { _heldFlush('load'); }, 1200); }
+catch (eH) { logActivity('held_edit_apply_failed', String(eH && eH.message || eH).slice(0, 120), 'warn', 'MEM'); }
 
 if (_undoEntryId) { var _pend = _undoEntryId; entries = entries.filter(function(e) { return e.id !== _pend && e.parent_entry_id !== _pend; }); }
 const nameEntry      = entries.find(e => e.category === '_profile_name');
@@ -13906,6 +14106,25 @@ function _onboardGethroIntro(name) {   }
 
 
 var _navCur = null, _navFromPop = false, _navOvSkip = false, _navPending = null, _navSkipTimer = null;
+
+
+
+var _navIdx = 0;
+try { if (history.state && typeof history.state.ltIdx === 'number') _navIdx = history.state.ltIdx; } catch (eI) {}
+function _navPushState(st) { st.ltIdx = ++_navIdx; history.pushState(st, ''); }
+function _navReplaceState(st) { st.ltIdx = _navIdx; history.replaceState(st, ''); }
+function _navOvIsOpen(kind) {
+var el;
+if (kind === 'gethro') { el = document.getElementById('askGethroPanel'); return !!(el && el.classList.contains('open')); }
+if (kind === 'settings') { el = document.getElementById('settingsOverlay'); return !!(el && el.style.display && el.style.display !== 'none'); }
+if (kind === 'profile') { el = document.getElementById('profileEditOverlay'); return !!(el && el.style.display && el.style.display !== 'none'); }
+return true;
+}
+function _navOvReopen(kind) {
+if (kind === 'gethro') openAskGethro(true);
+else if (kind === 'settings') openSettings();
+else if (kind === 'profile') showEditProfile();
+}
 var _NAV_TAB = { dashboard: 0, memories: 1, entries: 2, story: 3, help: 4, people: 5 };
 function _navState(name, tabIndex) {
 var t = (tabIndex === undefined || tabIndex === null) ? (name in _NAV_TAB ? _NAV_TAB[name] : null) : tabIndex;
@@ -13920,10 +14139,10 @@ if (_navOvSkip) { _navPending = st; return; }
 try {
 var hs = history.state;
 if (hs && hs.ltBbo) return;
-if (!prev) { history.replaceState(st, ''); return; }
-if (!(hs && hs.ltPanel)) history.replaceState(prev, '');
-else if (hs.ltPanel === name && !hs.ltOv) { history.replaceState(st, ''); return; }
-history.pushState(st, '');
+if (!prev) { _navReplaceState(st); return; }
+if (!(hs && hs.ltPanel)) _navReplaceState(prev);
+else if (hs.ltPanel === name && !hs.ltOv) { _navReplaceState(st); return; }
+_navPushState(st);
 } catch (e) { logActivity('nav_history_failed', 'section step not added: ' + String(e && e.message || e).slice(0, 120), 'info', 'NAV'); }
 }
 function _navOvOpen(kind) {
@@ -13932,12 +14151,13 @@ try {
 var hs = history.state;
 if (hs && (hs.ltOv === kind || hs.ltBbo)) return;
 var cur = _navCur || _navState(_navActiveName());
-history.pushState({ ltPanel: cur.ltPanel, ltTab: cur.ltTab, ltOv: kind }, '');
+if (_navOvSkip) { _navPending = { ltPanel: cur.ltPanel, ltTab: cur.ltTab, ltOv: kind }; return; }
+_navPushState({ ltPanel: cur.ltPanel, ltTab: cur.ltTab, ltOv: kind });
 } catch (e) { logActivity('nav_history_failed', kind + ' step not added: ' + String(e && e.message || e).slice(0, 120), 'info', 'NAV'); }
 }
 function _navFlushPending() {
 var p = _navPending; _navPending = null;
-if (p) { try { history.pushState(p, ''); } catch (e) { logActivity('nav_history_failed', 'section step not added after closing: ' + String(e && e.message || e).slice(0, 120), 'info', 'NAV'); } }
+if (p) { try { _navPushState(p); } catch (e) { logActivity('nav_history_failed', 'section step not added after closing: ' + String(e && e.message || e).slice(0, 120), 'info', 'NAV'); } }
 }
 function _navOvClosed(kind) {
 if (_navFromPop) return;
@@ -13952,27 +14172,36 @@ history.back();
 }
 function _navOnPop(ev) {
 var st = ev && ev.state;
+var dir = (st && typeof st.ltIdx === 'number') ? (st.ltIdx > _navIdx ? 1 : -1) : -1;
+if (st && typeof st.ltIdx === 'number') _navIdx = st.ltIdx;
 var bbo = document.getElementById('bulkBookOverlay');
 if (bbo && bbo.classList.contains('open')) return;
 if (_navOvSkip) { _navOvSkip = false; clearTimeout(_navSkipTimer); _navFlushPending(); return; }
 if (!currentUser) return;
-var gp = document.getElementById('askGethroPanel'), so = document.getElementById('settingsOverlay');
-var kind = st && st.ltOv, did = [];
+var gp = document.getElementById('askGethroPanel'), so = document.getElementById('settingsOverlay'), pe = document.getElementById('profileEditOverlay');
+var kind = st && st.ltOv, did = [], stale = null;
 _navFromPop = true;
 try {
+if (pe && pe.style.display && pe.style.display !== 'none' && kind !== 'profile') { closeEditProfile(); did.push('closed Gethro\u2019s settings'); }
 if (so && so.style.display && so.style.display !== 'none' && kind !== 'settings') { closeSettings(); did.push('closed Settings'); }
 if (gp && gp.classList.contains('open') && kind !== 'gethro') { closeAskGethro(); did.push('closed Gethro'); }
+if (kind && !_navOvIsOpen(kind)) stale = kind;
 if (st && st.ltPanel) {
 var from = _navActiveName();
 if (st.ltPanel !== from) {
 showPanel(st.ltPanel, null, st.ltTab === null ? undefined : st.ltTab);
 if (_navActiveName() === st.ltPanel) did.push(from + ' to ' + st.ltPanel);
-else { did.push('stayed on ' + from); try { history.pushState(_navCur || _navState(from), ''); } catch (eP) { logActivity('nav_history_failed', 'step not put back: ' + String(eP && eP.message || eP).slice(0, 120), 'info', 'NAV'); } }
+else { did.push('stayed on ' + from); stale = null; try { _navPushState(Object.assign({}, _navCur || _navState(from))); } catch (eP) { logActivity('nav_history_failed', 'step not put back: ' + String(eP && eP.message || eP).slice(0, 120), 'info', 'NAV'); } }
 }
 }
+if (stale && dir > 0) { _navOvReopen(stale); did.push('forward opened ' + stale + ' again'); }
 } catch (e) {
 logActivity('nav_back_failed', String(e && e.message || e).slice(0, 160), 'warn', 'NAV');
 } finally { _navFromPop = false; }
+if (stale && dir < 0) {
+did.push('skipped a ' + stale + ' step that was already closed');
+try { history.go(-1); } catch (eG) { logActivity('nav_history_failed', 'stale step not skipped: ' + String(eG && eG.message || eG).slice(0, 120), 'info', 'NAV'); }
+}
 if (did.length) logActivity('nav_back', did.join(', '), 'info', 'NAV');
 }
 window.addEventListener('popstate', _navOnPop);
@@ -14049,7 +14278,7 @@ renderStory(currentStory.text, currentStory.photoEntries || entries.filter(funct
 }
 if (name === 'memories') { populateTagDropdowns('rec'); _startMemHeadingRotation(); setTimeout(_fitMemBox, 60); }
 if (typeof window._ltPlaceGethroFab === 'function') setTimeout(window._ltPlaceGethroFab, 120);
-if (name === 'story')    { renderBookDetails(); _storyLoadPrivacyFlag(); _scInit(); _storyDraftOffer(); }
+if (name === 'story')    { renderBookDetails(); _storyLoadPrivacyFlag(); _scResumeOrInit(); _storyDraftOffer(); }
 
 if (name === 'memories') { draftStartTicker(); }
 else                     { draftStopTicker(); _asKick('leave'); }
@@ -15497,14 +15726,17 @@ b.onclick = function () { ov.remove(); }; box.appendChild(b);
 document.body.appendChild(ov);
 } catch (e) { logActivity('mic_notice_failed', String(e && e.message || e), 'warn', 'MIC'); toast(text, 9000); }
 }
-var MIC_NO_SOUND_TEXT = 'Your phone\u2019s microphone did not send any sound to LifeTold, so nothing was recorded.\n\n' +
+
+var _micUA = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+var _micDev = (/Android|iPhone|iPad|iPod|Mobile/i.test(_micUA) || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1 && /Macintosh/.test(_micUA))) ? 'phone' : 'computer';
+var MIC_NO_SOUND_TEXT = 'Your ' + _micDev + '\u2019s microphone did not send any sound to LifeTold, so nothing was recorded.\n\n' +
 'This usually means another app is using the microphone (a phone or video call, a voice assistant or a voice message), ' +
-'or microphone access is switched off in your phone\u2019s quick settings.\n\n' +
+(_micDev === 'phone' ? 'or microphone access is switched off in your phone\u2019s quick settings.\n\n' : 'or the microphone is switched off or muted in your computer\u2019s sound or privacy settings.\n\n') +
 'Finish or close the other app, or switch microphone access on, then tap the microphone and try again. You can also type your memory.';
 var MIC_LOST_TEXT = 'The microphone stopped working while you were recording. This usually happens when another app ' +
 'starts using it (a phone or video call, a voice assistant or a voice message).\n\n' +
 'What LifeTold heard before that is kept. Close or finish the other app, then tap the microphone to carry on.';
-var MIC_NO_START_TEXT = 'Your phone\u2019s microphone would not start recording.\n\n' +
+var MIC_NO_START_TEXT = 'Your ' + _micDev + '\u2019s microphone would not start recording.\n\n' +
 'Another app may be using it (a phone or video call, a voice assistant or a voice message). Finish or close that app, then tap the microphone again. You can also type your memory.';
 function _micReportNoSound(li, where) {
 var d = JSON.stringify({ where: where, ms: li.ms, peak: li.peak, bytes: li.bytes, adopted: li.adopted, ctx: li.ctx, notes: li.notes, track: li.track });
@@ -16712,9 +16944,10 @@ rj = null;
 try { rj = await res.json(); } catch (e) { logActivity('autosave_older_reply_unread', String(e && e.message || e).slice(0, 120), 'info', 'MEM'); }
 if (Array.isArray(rj) && !rj.length) throw new Error('the memory changed again while saving');
 }
-var peopleBefore = ce.people || '';
+var peopleBefore = ce.people || '', chapterBefore = ce.chapter || null;
 Object.assign(ce, patch);
 if (rj && rj[0]) ce.updated_at = rj[0].updated_at || ce.updated_at;
+if ('chapter' in patch && (patch.chapter || null) !== chapterBefore) _photosFollow(id, patch.chapter || null, 'older memory edit', chapterBefore).catch(function(eF) { logActivity('photos_follow_failed', String(eF && eF.message || eF).slice(0, 120), 'warn', 'BULK'); });
 _invalidateSortCache();
 if (patch.people && patch.people !== peopleBefore) { try { _mpLinkEntryToPeople(id, patch.people); } catch (e) { logActivity('autosave_people_link_failed', 'older: ' + String(e && e.message || e), 'warn', 'MEM'); } }
 if (gen === _as.gen) { _as.fails = 0; _asStatus('saved'); }
@@ -16769,7 +17002,9 @@ outcome = await _asOnConflict(id, patch, gen);
 } else {
 try { if (gen === _as.gen && _rj && _rj[0]) _as.upd = _rj[0].updated_at || null; } catch (e) {}
 var ce = entries.find(function(e) { return e.id === id; });
+var _chWas = ce ? (ce.chapter || null) : null;
 if (ce) { Object.assign(ce, patch); if (_rj && _rj[0]) ce.updated_at = _rj[0].updated_at || ce.updated_at; }
+if (ce && 'chapter' in patch && (patch.chapter || null) !== _chWas) _photosFollow(id, patch.chapter || null, 'memory edit', _chWas).catch(function(eF) { logActivity('photos_follow_failed', String(eF && eF.message || eF).slice(0, 120), 'warn', 'BULK'); });
 _invalidateSortCache();
 if (gen === _as.gen) { _as.sig = b.sig; _asQueueDrop(id); }
 var pe = b.fullTags.people || '';
@@ -17221,6 +17456,9 @@ return null;
 }
 
 const cached = entries.find(function(en) { return en.id === editId; });
+
+
+if (cached && 'chapter' in patch) _photosFollow(editId, patch.chapter || null, 'memory save', cached.chapter || null).catch(function(eF) { logActivity('photos_follow_failed', String(eF && eF.message || eF).slice(0, 120), 'warn', 'BULK'); });
 if (cached) { Object.assign(cached, patch); if (_mvRows && _mvRows[0]) cached.updated_at = _mvRows[0].updated_at || cached.updated_at; if (_as.id === editId && _mvRows && _mvRows[0]) _as.upd = _mvRows[0].updated_at || _as.upd; }
 dbg('DB', 'Entry edited (PATCH), id:', editId);
 
@@ -17790,9 +18028,15 @@ memCheckButtons();
 
 function renderRecPhotoStrip() { renderUnifiedMediaStrip(); }
 
+function _mediaRemoveMissing(kind, idx, len) {
+logActivity('media_remove_missing', kind + ' ' + idx + ' of ' + len, 'warn', 'MEM');
+renderUnifiedMediaStrip();
+}
 function removeRecPhoto(idx) {
-_asMediaRemoved(recPhotos[idx]);
-URL.revokeObjectURL(recPhotos[idx].preview);
+var p = recPhotos[idx];
+if (!p) { _mediaRemoveMissing('photo', idx, recPhotos.length); return; }
+_asMediaRemoved(p);
+if (p.preview) URL.revokeObjectURL(p.preview);
 recPhotos.splice(idx, 1);
 renderUnifiedMediaStrip();
 memCheckButtons();
@@ -17815,6 +18059,7 @@ memCheckButtons();
 }
 
 function removeRecAudio(idx) {
+if (!recAudios[idx]) { _mediaRemoveMissing('audio', idx, recAudios.length); return; }
 _asMediaRemoved(recAudios[idx]);
 if (recAudios[idx] && recAudios[idx].preview) URL.revokeObjectURL(recAudios[idx].preview);
 recAudios.splice(idx, 1);
@@ -17892,7 +18137,8 @@ memCheckButtons();
 }
 
 function removeRecVideo(idx) {
-if (recVideos[idx] && recVideos[idx].preview) URL.revokeObjectURL(recVideos[idx].preview);
+if (!recVideos[idx]) { _mediaRemoveMissing('video', idx, recVideos.length); return; }
+if (recVideos[idx].preview) URL.revokeObjectURL(recVideos[idx].preview);
 recVideos.splice(idx, 1);
 renderUnifiedMediaStrip();
 memCheckButtons();
@@ -18028,6 +18274,11 @@ html += '<div style="display:flex;align-items:center;gap:6px;padding:6px 10px;ba
 strip.innerHTML = html;
 
 
+
+
+if (strip._ltMediaWired) { memCheckButtons(); return; }
+strip._ltMediaWired = true;
+
 strip.addEventListener('input', function(e) {
 var t = e.target;
 if (!t || !t.dataset.mediaType) return;
@@ -18097,6 +18348,7 @@ items.innerHTML = composerPhotos.map((p, i) =>
 }
 
 function removeComposerPhoto(idx) {
+if (!composerPhotos[idx]) { logActivity('media_remove_missing', 'composer photo ' + idx + ' of ' + composerPhotos.length, 'warn', 'MEM'); renderComposerStrip(); return; }
 URL.revokeObjectURL(composerPhotos[idx].preview);
 composerPhotos.splice(idx, 1);
 renderComposerStrip();
@@ -18568,7 +18820,7 @@ if (up) await addEntry(cat, 'Additional photo', null, up.path, up.desc, tags, pa
 toast('Saved ✓');
 
 await loadEntries();
-} catch(err) { dbgErr('PHOTO', 'savePhotoEntry failed:', err.message); toast('Error: ' + err.message); }
+} catch(err) { dbgErr('PHOTO', 'savePhotoEntry failed:', err.message); if (!_heldIsOffline(err)) { notifyDev('error', 'PHOTO', 'savePhotoEntry: ' + String(err && err.message || err).slice(0, 160)); logActivity('save_photo_error', String(err && err.message || err).slice(0, 160), 'error', 'PHOTO'); } toast(_saveErrText(err), 6000); }
 }
 
 
@@ -19647,8 +19899,13 @@ return c.innerHTML;
 
 
 var _storyWriting = false;
+var _storyDraftReplaceOk = false;
 async function generateStory(format, scope, length, selectedTimestamps, funny, comedyStyle, comedyIntensity, poetryType, songStyle, songLength, theme, voice) {
 if (_storyWriting) { logActivity('story_already_writing', String(format || ''), 'info', 'STORY'); toast('Gethro is still writing your story. It will show here when it is ready.', 5000); return; }
+if (!_storyDraftReplaceOk) {
+var _gsArgs = Array.prototype.slice.call(arguments);
+if (_storyAskDraftReplace(function() { _storyDraftReplaceOk = true; try { generateStory.apply(null, _gsArgs); } finally { _storyDraftReplaceOk = false; } })) return;
+}
 _storyWriting = true;
 try { return await _generateStoryRun(format, scope, length, selectedTimestamps, funny, comedyStyle, comedyIntensity, poetryType, songStyle, songLength, theme, voice); }
 finally { _storyWriting = false; }
@@ -19714,7 +19971,7 @@ try {
 
 
 
-const photoEntries = realEntries.filter(e => e.photo_url);
+const photoEntries = _storyPhotoRows(realEntries);
 const wordCount = realEntries.reduce((s, e) => s + (e.answer||'').split(/\s+/).filter(Boolean).length, 0);
 
 
@@ -19738,7 +19995,7 @@ lastChapter = ch;
 }
 html += '<div style="margin-bottom:28px;padding-bottom:24px;border-bottom:1px solid var(--surface2)">';
 const dateLabel = e.date
-? (function(d){ try { return new Date(d).toLocaleDateString('en-AU',{day:'numeric',month:'long',year:'numeric'}); } catch(x){ return d; } })(e.date)
+? (function(d){   var s = String(d || '').trim(); if (/^\d{4}-\d{2}-\d{2}/.test(s)) { var x = new Date(s.slice(0, 10) + 'T12:00:00'); if (!isNaN(x.getTime())) return x.toLocaleDateString('en-AU',{day:'numeric',month:'long',year:'numeric'}); } return s; })(e.date)
 : (e.era || null);
 if (dateLabel) html += '<div style="font-size:0.78rem;color:var(--gold);font-weight:700;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px">' + escHtml(dateLabel) + '</div>';
 if (e.title)   html += '<div style="font-family:\'Playfair Display\',serif;font-size:1.05rem;font-weight:700;color:var(--text);margin-bottom:8px">' + escHtml(e.title) + '</div>';
@@ -20128,6 +20385,23 @@ used[i] = 1; (slots[i] = slots[i] || []).push(ph);
 });
 return slots;
 }
+
+
+
+
+function _storyPhotoRows(list) {
+var out = [], seen = {}, all = (typeof entries !== 'undefined' && entries) || [];
+var arch = {}; all.forEach(function(x) { if (x && x.category === '_archived' && x.id) arch[x.id] = true; });
+(list || []).forEach(function(e) {
+if (!e) return;
+if (e.photo_url && !seen[e.id || e.timestamp]) { seen[e.id || e.timestamp] = 1; out.push(e); }
+if (!e.id || e.parent_entry_id) return;
+all.forEach(function(k) {
+if (k && k.parent_entry_id === e.id && k.photo_url && !arch[e.id] && (k.chapter || null) === (e.chapter || null) && !seen[k.id || k.timestamp]) { seen[k.id || k.timestamp] = 1; out.push(k); }
+});
+});
+return out;
+}
 function _storyPhotoCaption(ph) {
 return [String(ph.title || '').trim(), ph.date ? _storyMemDate(ph.date) : String(ph.era || '').trim()].filter(Boolean).join(', ');
 }
@@ -20204,12 +20478,16 @@ return { intro: intro, blocks: blocks };
 function _storyInterviewHtml(t, o) {
 o = o || {};
 var p = _storyInterviewParse(t, o.name), html = '', open = false;
-if (!p.blocks.length) return _storyProseHtml(t, { pullQuote: false, sectionBreak: false });
+if (!p.blocks.length) return _storyProseHtml(t, Object.assign({}, o, { pullQuote: false, sectionBreak: false }));
 p.intro.forEach(function(l) { html += _storyParaHtml(l); });
-p.blocks.forEach(function(b) {
+
+
+var slots = _storyPhotoSlots(p.blocks.map(function(b) { return b.q ? '## q' : b.text.join(' '); }), o.photos || []);
+p.blocks.forEach(function(b, i) {
 if (b.q || !open) { if (open) html += '</div>'; html += '<div class="story-qa">'; open = true; }
 html += '<div class="story-qa-who' + (b.q ? ' story-qa-gethro' : '') + '">' + escHtml(b.who) + '</div>' +
 b.text.map(function(x) { return '<p class="' + (b.q ? 'story-qa-q' : 'story-qa-a') + '">' + _storyInline(x) + '</p>'; }).join('');
+(slots[i] || []).forEach(function(ph) { html += _storyPhotoHtml(ph, o); });
 });
 if (open) html += '</div>';
 return html;
@@ -20378,12 +20656,30 @@ try { return String((_storyIsOther() ? userProfile.subjectName : userProfile.nam
 }
 
 async function _storyPhotosForPiece(piece) {
-var ts = ((piece && piece.metadata) || {}).photoTimestamps;
-if (!Array.isArray(ts) || !ts.length || typeof entries === 'undefined') return [];
-var want = {}; ts.forEach(function(t) { want[String(t)] = 1; });
-var list = (entries || []).filter(function(e) { return e && e.photo_url && want[String(e.timestamp)]; }).slice(0, 30);
+var meta = (piece && piece.metadata) || {};
+var ts = meta.photoTimestamps;
+if (typeof entries === 'undefined') return [];
+
+if ((!Array.isArray(ts) || !ts.length) && meta.source === 'memory_card' && meta.entry_id) {
+var src = (entries || []).find(function(x) { return x && String(x.id) === String(meta.entry_id); });
+ts = src ? _memLibPhotoStamps(src) : [];
+}
+if (!Array.isArray(ts) || !ts.length) return [];
+var want = {}; ts.forEach(function(t, i) { want[String(t)] = i + 1; });
+var list = (entries || []).filter(function(e) { return e && e.photo_url && want[String(e.timestamp)]; })
+.sort(function(a, b) { return want[String(a.timestamp)] - want[String(b.timestamp)]; });
+
+
+list = _storyPhotoRows(list).slice(0, 30);
 var out = await Promise.all(list.map(async function(e) {
 var url = /^https?:\/\//.test(e.photo_url) ? e.photo_url : await getSignedUrl(e.photo_url);
+
+if (e.parent_entry_id) {
+var par = (entries || []).find(function(x) { return x && String(x.id) === String(e.parent_entry_id); }) || {};
+var cap = String(e.answer || '').trim();
+if (_PHOTO_STUBS.has(cap.toLowerCase())) cap = '';
+return { timestamp: e.timestamp, title: cap || par.title || e.title, answer: cap, date: par.date || e.date, era: par.era || e.era, signedUrl: url };
+}
 return { timestamp: e.timestamp, title: e.title, answer: e.answer, date: e.date, era: e.era, signedUrl: url };
 }));
 var missed = out.filter(function(p) { return !p.signedUrl; }).length;
@@ -20417,16 +20713,26 @@ return h.toString(16);
 
 
 
+
+
+
+
 function _storyTabSwitchCreate() {
-var btn = document.getElementById('saveToLibBtn');
-var saved = btn && btn.textContent === '✓ Saved';
-if (currentStory && currentStory.text && !saved) {
-var d = document.getElementById('createTabUnsavedDlg');
-if (d) d.style.display = 'flex';
-return;
+var btn = document.getElementById('saveToLibBtn'), saved = btn && btn.textContent === '✓ Saved';
+if (currentStory && currentStory.text && !saved) { var d = document.getElementById('createTabUnsavedDlg'); if (d) d.style.display = 'flex'; return; }
+if (currentStory && currentStory.text) { _scInit(); _storyTabSwitchCreateConfirmed(); return; }
+if (_memLibPendingTs) _scInit();
+else _scResumeOrInit();
+_storyTabSwitch('generate');
+_storyDraftOffer();
 }
-_scInit();
-_storyTabSwitchCreateConfirmed();
+
+function _scResumeOrInit() {
+var started = !!(_scFormat || _scStep > 0 || _scTheme || _scScope);
+if (started && _scScope === 'one' && _scOneTs && !(entries || []).some(function(e) { return e && e.timestamp === _scOneTs; })) started = false;
+if (!started) { _scInit(); return; }
+if (typeof _scSheetClose === 'function') _scSheetClose();
+_scRender();
 }
 
 function _storyTabSwitchCreateConfirmed() {
@@ -20442,6 +20748,7 @@ if (cfBtn)      cfBtn.style.display      = 'none'; _storyAgainSync('none');
 if (saveLibBtn) { saveLibBtn.style.display = 'none'; saveLibBtn.disabled = false; saveLibBtn.textContent = '\u{1F4DA} Save to Library'; }
 _scInit();
 _storyTabSwitch('generate');
+_storyDraftOffer();
 if (_memLibPendingTs) _scStartOne();
 }
 
@@ -20467,6 +20774,7 @@ if (b) b.style.display = (disp === 'inline-block' && _storyLastArgs) ? 'inline-b
 function _storyAskIfUnsaved(kind, next) {
 if (!_storyIsUnsaved()) { next(); return; }
 _storyUnsavedNext = next;
+_storyUnsavedSetMode('');
 var t = document.getElementById('storyUnsavedText');
 if (t) t.textContent = kind === 'again'
 ? 'Writing another version replaces this one. Save this one to your library first to keep it.'
@@ -20478,8 +20786,38 @@ function _storyUnsavedChoose(choice) {
 var d = document.getElementById('storyUnsavedDlg');
 if (d) d.style.display = 'none';
 var next = _storyUnsavedNext; _storyUnsavedNext = null;
+var mode = _storyUnsavedMode; _storyUnsavedSetMode('');
+if (mode === 'draft') {
+if (choice === 'save') { logActivity('story_draft_replace_ask', 'opened the kept story', 'info', 'STORY'); _storyDraftOpen(); return; }
+if (choice === 'go' && next) { logActivity('story_draft_replace_ask', 'wrote a new one; the kept story is let go', 'info', 'STORY'); next(); return; }
+logActivity('story_draft_replace_ask', 'cancelled', 'info', 'STORY');
+return;
+}
 if (choice === 'save') { _storyAfterSave = next; _saveToLibClick(); return; }
 if (choice === 'go' && next) { logActivity('story_unsaved_left', '', 'info', 'STORY'); next(); }
+}
+
+
+var _storyUnsavedMode = '';
+function _storyUnsavedSetMode(mode) {
+_storyUnsavedMode = mode;
+var h = document.querySelector('#storyUnsavedDlg h3'), sb = document.getElementById('storyUnsavedSaveBtn'), gb = document.getElementById('storyUnsavedGoBtn');
+if (h) h.textContent = mode === 'draft' ? 'You have an unsaved story' : 'Your story isn\u2019t saved';
+if (sb) sb.textContent = mode === 'draft' ? '\u{1F4D6} Open the unsaved story' : '\u{1F4DA} Save it first';
+if (gb) gb.textContent = mode === 'draft' ? 'Write the new one' : 'Don\u2019t save';
+}
+function _storyAskDraftReplace(next) {
+var d0 = (currentStory && currentStory.text) ? null : _storyDraftRead();
+if (!d0) return false;
+_storyUnsavedNext = next;
+_storyUnsavedSetMode('draft');
+var when = new Date(d0.at).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+var t = document.getElementById('storyUnsavedText');
+if (t) t.textContent = 'A new story replaces the unsaved story from ' + when + '. Open that one first if you want to save it to your library.';
+var d = document.getElementById('storyUnsavedDlg');
+if (d) d.style.display = 'flex';
+logActivity('story_draft_replace_ask', 'asked', 'info', 'STORY');
+return true;
 }
 function _storyResetOutput() {
 var outEl = document.getElementById('storyOutput');
@@ -20552,7 +20890,12 @@ b.style.display = 'block';
 function _storyDraftOpen() {
 var d = _storyDraftRead(), out = document.getElementById('storyOutput');
 var b = document.getElementById('storyDraftBanner'); if (b) b.style.display = 'none';
-if (!d || !out) return;
+if (!d || !out) {
+logActivity('story_draft_missing', d ? 'no story area on the page' : 'nothing kept on this device under this account', 'warn', 'STORY');
+toast('That unsaved story is no longer on this device, so there is nothing to open. Stories you saved are in your Library.', 7000);
+return;
+}
+_storyTabSwitch('generate');
 currentStory = d.story; _storyLastArgs = d.args || null;
 var html = d.html || '';
 if (typeof DOMPurify !== 'undefined') html = DOMPurify.sanitize(html);
@@ -20916,6 +21259,14 @@ document.addEventListener('keydown', _memLibKey, true);
 document.body.appendChild(ov);
 try { var f = document.getElementById('memLibName'); if (f) { f.focus(); f.select(); } } catch (_e) {}
 }
+
+
+function _memLibPhotoStamps(e) {
+if (!e) return [];
+var list = (e.photo_url && e.timestamp) ? [e] : [];
+((typeof entries !== "undefined" && entries) || []).forEach(function(x) { if (x && x.parent_entry_id && e.id && String(x.parent_entry_id) === String(e.id) && x.photo_url && x.timestamp && (x.chapter || null) === (e.chapter || null)) list.push(x); });
+return list.slice(0, 30).map(function(x) { return x.timestamp; });
+}
 async function _memLibAddWords(e, title, btn) {
 
 
@@ -20941,7 +21292,7 @@ metadata: {
 format: 'mywords', scope: 'one', source: 'memory_card',
 entry_id: e.id, entryHash: hash, contentHash: _contentHash(text),
 authorName: (userProfile && userProfile.name) || null,
-photoTimestamps: (e.photo_url && e.timestamp) ? [e.timestamp] : [],
+photoTimestamps: _memLibPhotoStamps(e),
 wordCount: text.split(/\s+/).filter(Boolean).length
 },
 sort_order: 0
@@ -21497,6 +21848,9 @@ var listenBtn = document.createElement('button');
 listenBtn.id = 'listenBtn_' + piece.id;
 listenBtn.style.cssText = 'padding:5px 12px;border:1px solid var(--border);border-radius:7px;background:var(--surface2);font-family:\'Lato\',sans-serif;font-size:0.75rem;color:var(--text-light);cursor:pointer';
 listenBtn.textContent = '🎧 Listen';
+
+
+try { if (typeof _abQueue !== 'undefined' && _abQueue.length === 1 && _abQueue[0] && _abQueue[0].component_id === piece.id && _abPlayer.playing && !_abPlayer.paused) listenBtn.textContent = '⏹ Stop'; } catch (_lx) {}
 listenBtn.setAttribute('data-action', 'lib-listen');
 listenBtn.setAttribute('data-id', piece.id);
 actions.appendChild(listenBtn);
@@ -22644,12 +22998,22 @@ return '<p>\u201c' + escHtml(r.text) + '\u201d \u2014 ' + escHtml(r.name) + '</p
 
 
 
-function _buildBookHtmlContent() {
+
+
+
+
+async function _buildBookHtmlContent() {
 var pieces = _bookSections
 .filter(function(s) { return s.piece; })
 .map(function(s) { return s.piece; });
 
 if (pieces.length === 0) return null;
+var photosOf = await Promise.all(pieces.map(function(piece) {
+return _storyPhotosForPiece(piece).catch(function(e) {
+logActivity('book_photos_failed', String(piece.id || '').slice(0, 8) + ': ' + String(e && e.message || e).slice(0, 140), 'warn', 'BOOK');
+return [];
+});
+}));
 
 var sanitise = function(raw) {
 if (typeof DOMPurify !== 'undefined') {
@@ -22661,7 +23025,7 @@ ALLOWED_ATTR: ['class','style','src','alt','loading']
 return raw;
 };
 
-var html = '';
+var html = '', photoCount = 0;
 pieces.forEach(function(piece, idx) {
 var typeMeta = _storyPieceMeta(piece);
 var chapterNum = idx + 1;
@@ -22684,19 +23048,30 @@ var contentHtml;
 if (isHtml) {
 contentHtml = sanitise(rawContent);
 } else {
-contentHtml = _storyPieceHtml(piece, { header: false, name: (piece.metadata || {}).subjectName || (userProfile && userProfile.name) || '' });
+var ph = photosOf[idx] || []; photoCount += ph.length;
+contentHtml = _storyPieceHtml(piece, { header: false, name: (piece.metadata || {}).subjectName || (userProfile && userProfile.name) || '', photos: ph });
 }
 html += '<div class="book-section-content" style="margin-bottom:48px">' + contentHtml + '</div>';
 html += _pubRepliesHtml(piece);
 });
 
 var text = html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-return { html: html, text: text, pieces: pieces };
+logActivity('book_built', pieces.length + ' piece' + (pieces.length === 1 ? '' : 's') + ', ' + photoCount + ' photo' + (photoCount === 1 ? '' : 's'), 'info', 'BOOK');
+return { html: html, text: text, pieces: pieces, photos: photoCount };
 }
 
+async function _bookEmbedPhotos(html) {
+var found = [], re = /(<div class="story-photo">\s*<img\b[^>]*?\bsrc=")(https:\/\/[^"]*)(")/g, m;
+while ((m = re.exec(html))) found.push(m[2]);
+var uniq = found.filter(function(u, i) { return found.indexOf(u) === i; });
+var pics = await Promise.all(uniq.map(function(u) { return _pdfPhoto(u.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")); }));
+var map = {}, missed = 0; uniq.forEach(function(u, i) { if (pics[i]) map[u] = pics[i].data; else missed++; });
+if (missed) { notifyDev('error', 'BOOK', missed + ' of ' + uniq.length + ' photo(s) could not be put inside a saved book file'); logActivity('book_photos_not_embedded', missed + ' of ' + uniq.length, 'warn', 'BOOK'); }
+return { html: html.replace(re, function(all, a, u, b) { return map[u] ? a + map[u] + b : all; }), missed: missed };
+}
 async function exportBookPDF() {
 await _pubRepliesLoad();
-var built = _buildBookHtmlContent();
+var built = await _buildBookHtmlContent();
 if (!built) return toast('No enabled sections to export — add pieces to your book first.');
 var name = (_storyIsOther() ? userProfile.subjectName : userProfile.name) || 'My';
 var title = (_bookSettings.title || name + "'s Life Story");
@@ -22725,7 +23100,10 @@ if (_bookSettings.dedication) {
 fileHtml += '<div style="text-align:center;margin:24px 0 32px;font-style:italic;color:#6b5a3e;border-top:1px solid #e8dcc8;border-bottom:1px solid #e8dcc8;padding:16px">'
 + escHtml(_bookSettings.dedication) + '</div>';
 }
-fileHtml += built.html + '<div class="footer"><a href="https://lifetold.app/?utm_source=export&amp;utm_medium=html" style="color:inherit">Created with LifeTold</a></div></body></html>';
+
+var emb = built.photos ? await _bookEmbedPhotos(built.html) : { html: built.html, missed: 0 };
+if (emb.missed) toast('Your book file is saved, but ' + emb.missed + ' photo' + (emb.missed === 1 ? '' : 's') + ' couldn\u2019t be put inside it and will stop showing in about an hour. Save it again to retry.', 8000);
+fileHtml += emb.html + '<div class="footer"><a href="https://lifetold.app/?utm_source=export&amp;utm_medium=html" style="color:inherit">Created with LifeTold</a></div></body></html>';
 var a = document.createElement('a');
 a.href = URL.createObjectURL(new Blob([fileHtml], { type: 'text/html' }));
 a.download = (title + '.html').replace(/[^a-zA-Z0-9 .]/g, '');
@@ -22737,7 +23115,7 @@ logActivity('book_exported', null, 'info', 'BOOK');
 async function _bookPreview() {
 if (_bookSections.length === 0) { toast('Add pieces to your book first.'); return; }
 await _pubRepliesLoad();
-var built = _buildBookHtmlContent();
+var built = await _buildBookHtmlContent();
 if (!built) { toast('No pieces in your book — add some from the left column.'); return; }
 
 
@@ -24156,6 +24534,18 @@ async function saveEntryTags(entryId, prefix) {
 if (!entryId) return toast('Cannot update this entry — missing id');
 const pfx  = (prefix || 'edit') + '_' + entryId;
 const tags = readTags(pfx);
+
+
+const _tagFields = { era: tags.year || null, location: tags.location || null, people: tags.people || null, chapter: tags.chapter || null,
+title: tags.title || null, date: tags.date || null, reference: tags.reference || null, reference_url: tags.reference_url || null };
+const _oldChapter = (entries.find(function(x) { return x.id === entryId; }) || {}).chapter || null;
+const _heldTags = function() {
+if (!_heldKeep(entryId, _tagFields, null, 'tags')) { toast('You\u2019re offline, so that wasn\u2019t saved. Please try again when you\u2019re back online.', 6000); return; }
+var waiting = ((_editPanelPhotos[entryId] || []).length + (_editPanelAudios[entryId] || []).length);
+toast(waiting ? 'You\u2019re offline, so I\u2019ve kept your tags on this device and they will save by themselves when you\u2019re back online. Photos and recordings need the connection: press Save again then to add them.' : HELD_OFFLINE_TEXT, 7000);
+if (!waiting) { var pnl = document.getElementById('edit-' + entryId) || document.getElementById('redit-' + entryId) || document.getElementById('cdedit-' + entryId); if (pnl) pnl.style.display = 'none'; _refreshActivePanel(); }
+};
+if (navigator.onLine === false) { _heldTags(); return; }
 try {
 const res = await fetch(DB_URL + '?id=eq.' + entryId + '&user_id=eq.' + currentUser.id, {
 method: 'PATCH',
@@ -24184,6 +24574,7 @@ entries[idx].reference     = tags.reference     || null;
 entries[idx].reference_url = tags.reference_url || null;
 }
 toast('Tags saved ✓');
+if ((tags.chapter || null) !== _oldChapter) { try { await _photosFollow(entryId, tags.chapter || null, 'edit panel', _oldChapter || null); } catch (eF) { logActivity('photos_follow_failed', String(eF && eF.message || eF).slice(0, 120), 'warn', 'BULK'); } }
 
 const queued = _editPanelPhotos[entryId] || [];
 if (queued.length) {
@@ -24213,7 +24604,12 @@ toast('Audio saved ✓');
 const panel = document.getElementById('edit-' + entryId) || document.getElementById('redit-' + entryId) || document.getElementById('cdedit-' + entryId);
 if (panel) panel.style.display = 'none';
 _refreshActivePanel();
-} catch(err) { dbgErr('DB', 'saveEntryTags threw:', err.message); toast('Error: ' + err.message); }
+} catch(err) {
+dbgErr('DB', 'saveEntryTags threw:', err.message);
+if (_heldIsOffline(err)) { _heldTags(); return; }
+notifyDev('error', 'DB', 'saveEntryTags: ' + String(err && err.message || err).slice(0, 160)); logActivity('save_entry_tags_error', String(err && err.message || err).slice(0, 160), 'error', 'DB');
+toast(_saveErrText(err));
+}
 }
 
 
@@ -24482,6 +24878,9 @@ strip.innerHTML = existingThumbs + newThumbs + addBtn;
 }
 
 function removeEditPanelPhoto(entryId, idx, prefix) {
+if (!_editPanelPhotos[entryId] || !_editPanelPhotos[entryId][idx]) {
+logActivity('media_remove_missing', 'edit panel photo ' + idx, 'warn', 'MEM'); renderEditPanelPhotoStrip(entryId, prefix); return;
+}
 if (_editPanelPhotos[entryId]) {
 URL.revokeObjectURL(_editPanelPhotos[entryId][idx]?.preview);
 _editPanelPhotos[entryId].splice(idx, 1);
@@ -27342,6 +27741,15 @@ async function saveEntryText(entryId) {
 const area = document.getElementById('texteditarea-' + entryId);
 const text = area?.value.trim();
 if (!text) return toast('Nothing to save');
+
+var _heldBefore = (function() { var x = entries.find(function(y) { return y.id === entryId; }); return x ? Object.assign({}, x) : null; })();
+var _heldText = function() {
+if (!_heldKeep(entryId, { answer: text }, _heldBefore, 'text')) { toast('You\u2019re offline, so that wasn\u2019t saved. Please try again when you\u2019re back online.', 6000); return; }
+toast(HELD_OFFLINE_TEXT, 6000);
+var pnl = document.getElementById('textedit-' + entryId); if (pnl) pnl.style.display = 'none';
+renderReviewEntries();
+};
+if (navigator.onLine === false) { _heldText(); return; }
 try {
 await _mvBeforeChange(entryId, 'edited', { savedBy: 'user' });
 const res = await fetch(DB_URL + '?id=eq.' + entryId + '&user_id=eq.' + currentUser.id, {
@@ -27355,7 +27763,12 @@ if (e) e.answer = text;
 toast('Entry saved ✓');
 document.getElementById('textedit-' + entryId).style.display = 'none';
 renderReviewEntries();
-} catch(err) { dbgErr('DB', 'saveEntryText threw:', err.message); toast('Error: ' + err.message); }
+} catch(err) {
+dbgErr('DB', 'saveEntryText threw:', err.message);
+if (_heldIsOffline(err)) { _heldText(); return; }
+notifyDev('error', 'DB', 'saveEntryText: ' + String(err && err.message || err).slice(0, 160)); logActivity('save_entry_text_error', String(err && err.message || err).slice(0, 160), 'error', 'DB');
+toast(_saveErrText(err));
+}
 }
 
 
@@ -27872,6 +28285,15 @@ countEl.innerHTML = filtered.length + ' entr' + (filtered.length===1?'y':'ies') 
 const list = document.getElementById('reviewEntryList');
 if (!filtered.length) {
 if (_myGen !== _reviewRenderGen) { dbg('DBG-RENDER', 'gen=' + _myGen + ' ABORTED before empty-state write — a newer render (gen=' + _reviewRenderGen + ') has since started'); return; }
+
+var _anyNarrow = !!(search || filter || _entriesTypeFilter || _entriesPersonFilter || _entriesLocationFilter);
+var _anyAtAll = real.some(function(e) { return !isPhotoAttachment(e) && !isChildReply(e); });
+if (_anyNarrow && _anyAtAll) {
+list.innerHTML = '<div class="empty"><div class="empty-icon">🔎</div><p>' + (search
+? 'No memories match \u201c' + escHtml(search) + '\u201d. Try another word, or clear the search box to see all your memories.'
+: 'No memories match this filter. Clear it to see all your memories.') + '</p></div>';
+return;
+}
 list.innerHTML = '<div class="empty"><div class="empty-icon">📭</div><p>Nothing here yet. Head to Memories to tell me your first story.</p></div>';
 return;
 }
@@ -28329,7 +28751,7 @@ if (e) Object.assign(e, patch);
 toast('Tags applied ✓');
 renderReview();
 } else { dbgErr('DB', 'applyTagSuggestions failed:', res.status, 'entryId:', entryId); toast('Could not save tags'); btn.disabled = false; btn.textContent = '＋ Apply suggested tags'; }
-} catch(err) { dbgErr('DB', 'applyTagSuggestions threw:', err.message); toast('Error: ' + err.message); btn.disabled = false; }
+} catch(err) { dbgErr('DB', 'applyTagSuggestions threw:', err.message); if (!_heldIsOffline(err)) { notifyDev('error', 'DB', 'applyTagSuggestions: ' + String(err && err.message || err).slice(0, 160)); logActivity('apply_tags_error', String(err && err.message || err).slice(0, 160), 'error', 'DB'); } toast(_saveErrText(err)); btn.disabled = false; }
 }
 
 async function acceptImprovement(entryId, btn) {
@@ -28355,7 +28777,7 @@ dbgErr('DB', 'acceptImprovement failed:', res.status, 'entryId:', entryId);
 toast('Save failed — try again');
 btn.disabled = false; btn.textContent = '✓ Accept';
 }
-} catch(err) { dbgErr('DB', 'acceptImprovement threw:', err.message); toast('Error: ' + err.message); btn.disabled = false; }
+} catch(err) { dbgErr('DB', 'acceptImprovement threw:', err.message); if (!_heldIsOffline(err)) { notifyDev('error', 'DB', 'acceptImprovement: ' + String(err && err.message || err).slice(0, 160)); logActivity('accept_improvement_error', String(err && err.message || err).slice(0, 160), 'error', 'DB'); } toast(_saveErrText(err)); btn.disabled = false; }
 }
 
 function openChapterDetail(chapter) {
@@ -30917,6 +31339,46 @@ document.getElementById('styleBtnDark').classList.toggle('active',    style === 
 updatePreview();
 }
 
+
+
+
+var PPO_PHOTO_CHARS = 650;
+function _ppoMarkPhotos(html) {
+return String(html || '').replace(/<div class="story-photo">\s*<img\b([^>]*)>\s*(?:<div class="story-photo(?:-funny)?-caption">([\s\S]*?)<\/div>\s*)?<\/div>/gi, function(m, attrs, rest) {
+var src = (/\bsrc="([^"]*)"/.exec(attrs || '') || [])[1] || '';
+var cap = String(rest || '').replace(/<[^>]+>/g, ' ').replace(/[\u0001\n\r]/g, ' ').replace(/\s+/g, ' ').trim();
+return src ? '\n\u0001IMG\u0001' + src.replace(/\u0001/g, '') + '\u0001' + cap + '\u0001\n' : '';
+});
+}
+
+
+
+
+async function _pdfPhoto(src) {
+var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+var timer = setTimeout(function() { if (ctl) ctl.abort(); }, 30000);
+try {
+var res = await fetch(src, ctl ? { signal: ctl.signal } : {});
+if (!res.ok) throw new Error('HTTP ' + res.status);
+var blob = await res.blob();
+var url = URL.createObjectURL(blob);
+try {
+var img = await new Promise(function(ok, bad) { var im = new Image(); im.onload = function() { ok(im); }; im.onerror = function() { bad(new Error('not a picture')); }; im.src = url; });
+var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+if (!w || !h) throw new Error('no size');
+if (/^image\/jpe?g$/i.test(blob.type || '')) {
+var asIs = await new Promise(function(ok, bad) { var fr = new FileReader(); fr.onload = function() { ok(String(fr.result || '')); }; fr.onerror = function() { bad(new Error('could not read the photo')); }; fr.readAsDataURL(blob); });
+return { data: asIs.replace(/^data:[^;,]*/, 'data:image/jpeg'), w: w, h: h, asIs: true };
+}
+var cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+var cx = cv.getContext('2d'); cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, w, h); cx.drawImage(img, 0, 0, w, h);
+return { data: cv.toDataURL('image/jpeg', 0.92), w: w, h: h, asIs: false };
+} finally { URL.revokeObjectURL(url); }
+} catch (e) {
+logActivity('pdf_photo_failed', String(e && e.message || e).slice(0, 120), 'warn', 'PDF');
+return null;
+} finally { clearTimeout(timer); }
+}
 function updatePreview() {
 const title      = document.getElementById('ppoBookTitle').value  || 'My Life Story';
 const author     = document.getElementById('ppoAuthorName').value || '';
@@ -30929,7 +31391,8 @@ title, author, dedication, coverStyle: style
 }));
 const preview    = document.getElementById('ppoPreview');
 
-const bodyHtml = ppoStoryHtml
+
+const bodyHtml = _ppoMarkPhotos(ppoStoryHtml)
 .replace(/<h2[^>]*>(.*?)<\/h2>/gi, '|||CHAPTER|||$1|||')
 .replace(/<\/p>/gi, '\n')
 .replace(/<br\s*\/?>/gi, '\n')
@@ -30938,13 +31401,14 @@ const bodyHtml = ppoStoryHtml
 .replace(/&nbsp;/g,' ').replace(/&#39;/g,"'").replace(/&quot;/g,'"');
 
 const segments = [];
+const pushLine = (p) => { const m = /^\u0001IMG\u0001([^\u0001]*)\u0001([^\u0001]*)\u0001$/.exec(p); if (m) segments.push({ type: 'img', src: m[1], text: m[2].trim() }); else segments.push({ type: 'p', text: p }); };
 bodyHtml.split('|||CHAPTER|||').forEach((chunk, i) => {
 if (i === 0) {
-chunk.split('\n').filter(l => l.trim()).forEach(p => segments.push({ type: 'p', text: p.trim() }));
+chunk.split('\n').filter(l => l.trim()).forEach(p => pushLine(p.trim()));
 } else {
 const [heading, ...rest] = chunk.split('|||');
 segments.push({ type: 'h2', text: heading?.trim() || '' });
-rest.join('').split('\n').filter(l => l.trim()).forEach(p => segments.push({ type: 'p', text: p.trim() }));
+rest.join('').split('\n').filter(l => l.trim()).forEach(p => pushLine(p.trim()));
 }
 });
 
@@ -30991,6 +31455,8 @@ if (currentPage.length === 0) return;
 const inner = currentPage.map(seg =>
 seg.type === 'h2'
 ? `<h2>${escHtml(seg.text)}</h2>`
+: seg.type === 'img'
+? (/^https:\/\//.test(seg.src) || /^data:image\//.test(seg.src) ? `<div class="book-photo"><img src="${escHtml(seg.src)}" alt="${escHtml(seg.text || 'Photo')}">${seg.text ? `<div class="book-photo-cap">${escHtml(seg.text)}</div>` : ''}</div>` : '')
 : `<p>${escHtml(seg.text)}</p>`
 ).join('');
 pages.push(`
@@ -31007,7 +31473,7 @@ currentLen  = 0;
 }
 
 segments.forEach(seg => {
-const len = seg.text.length;
+const len = seg.type === 'img' ? PPO_PHOTO_CHARS + seg.text.length : seg.text.length;
 if (seg.type === 'h2') {
 
 if (currentPage.length > 0) flushPage();
@@ -31133,6 +31599,14 @@ if (ch.nodeType !== 1) continue;
 var tag = ch.tagName;
 if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'IMG' || tag === 'SVG' || tag === 'AUDIO' || tag === 'VIDEO' || tag === 'BUTTON') continue;
 if (tag === 'BR') { flush(); curKind = kind; continue; }
+
+if (tag === 'DIV' && ch.classList && ch.classList.contains('story-photo')) {
+flush();
+var im = ch.querySelector('img'), src = im ? (im.getAttribute('src') || '') : '';
+var capEl = ch.querySelector('.story-photo-caption, .story-photo-funny-caption');
+if (/^https:\/\//.test(src) || /^data:image\//.test(src)) out.push({ kind: 'img', src: src, text: _pdfSafeText(capEl ? capEl.textContent.replace(/\s+/g, ' ') : '').trim() });
+curKind = kind; continue;
+}
 var k = _pdfBlockKind(ch, kind);
 var isLine = _PDF_BLOCK_TAGS.test(tag) || k !== (kind || 'p');
 if (!isLine) { walk(ch, kind); continue; }
@@ -31228,9 +31702,39 @@ const paragraphs = bodyHtml.split('\n').map(p => _pdfSafeText(p).trim()).filter(
 
 var _blocks = null;
 try { if (typeof DOMParser !== 'undefined') _blocks = _pdfStoryBlocks(ppoStoryHtml); } catch (e) { _blocks = null; logActivity('pdf_blocks_failed', String(e && e.message || e), 'warn', 'PEECHO'); }
+
+
+var _imgBlocks = (_blocks || []).filter(function(b) { return b.kind === 'img'; }), _imgMissed = 0, _imgDrawn = 0;
+if (_imgBlocks.length && typeof doc.addImage !== 'function') {
+_imgMissed = _imgBlocks.length; _imgBlocks.forEach(function(b) { b.pic = null; });
+notifyDev('error', 'PDF', 'jsPDF has no addImage; ' + _imgMissed + ' photo(s) left out of the PDF');
+logActivity('pdf_photos_unsupported', 'jsPDF has no addImage; ' + _imgMissed + ' photo(s) left out', 'error', 'PDF');
+} else if (_imgBlocks.length) {
+btn.textContent = '🖼️ Adding ' + _imgBlocks.length + ' photo' + (_imgBlocks.length === 1 ? '' : 's') + '…';
+var _pics = await Promise.all(_imgBlocks.map(function(b) { return _pdfPhoto(b.src); }));
+_imgBlocks.forEach(function(b, i) { b.pic = _pics[i]; });
+btn.textContent = '📄 Generating PDF…';
+}
 if (_blocks && _blocks.length) {
 _blocks.forEach(function(b) {
 if (b.kind === 'gap') { y += 4; return; }
+if (b.kind === 'img') {
+if (!b.pic) { _imgMissed++; return; }
+var maxH = (pageH - marginT - marginB) * 0.55, w = textW, h = w * b.pic.h / b.pic.w;
+if (h > maxH) { h = maxH; w = h * b.pic.w / b.pic.h; }
+var capLines = [];
+if (b.text) { doc.setFont('helvetica', 'italic'); doc.setFontSize(8.5); capLines = doc.splitTextToSize(b.text, textW); }
+y += 2; addPageIfNeeded(h + 2 + capLines.length * 4.5);
+try { doc.addImage(b.pic.data, 'JPEG', marginL + (textW - w) / 2, y, w, h); _imgDrawn++; }
+catch (e) { _imgMissed++; logActivity('pdf_photo_failed', 'addImage: ' + String(e && e.message || e).slice(0, 120), 'warn', 'PDF'); return; }
+y += h + 2;
+if (capLines.length) {
+doc.setFont('helvetica', 'italic'); doc.setFontSize(8.5); doc.setTextColor(139, 115, 85);
+capLines.forEach(function(line) { addPageIfNeeded(4.5); doc.text(line, pageW / 2, y + 3, { align: 'center' }); y += 4.5; });
+}
+y += 5;
+return;
+}
 if (b.kind === 'h') {
 y += 4; addPageIfNeeded(10);
 doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(44, 36, 22);
@@ -31309,6 +31813,16 @@ btn.disabled    = false;
 btn.textContent = '⬇️ Download PDF';
 btn.title       = 'Download a print-ready PDF of your story';
 dbg('PEECHO', 'PDF ready for download — ' + pageCount + ' pages, ' + Math.round(ppoPdfBlob.size/1024) + 'KB');
+
+if (_imgBlocks.length) {
+logActivity('pdf_photos', _imgDrawn + ' of ' + _imgBlocks.length + ' photo' + (_imgBlocks.length === 1 ? '' : 's') + ' in the PDF, ' + _imgBlocks.filter(function(b) { return b.pic && b.pic.asIs; }).length + ' as stored, ' + Math.round(ppoPdfBlob.size / 1024) + ' KB', _imgMissed ? 'warn' : 'info', 'PDF');
+if (_imgMissed) {
+notifyDev('error', 'PDF', _imgMissed + ' of ' + _imgBlocks.length + ' photo(s) could not be added to a PDF (see pdf_photo_failed rows)');
+toast(_imgMissed === _imgBlocks.length
+? 'Your PDF is ready, but its ' + (_imgMissed === 1 ? 'photo' : _imgMissed + ' photos') + ' couldn\u2019t be added. Check your connection, then close the preview and open it again to try again.'
+: 'Your PDF is ready with ' + _imgDrawn + ' of its ' + _imgBlocks.length + ' photos. ' + _imgMissed + ' couldn\u2019t be loaded; close the preview and open it again to try again.', 8000);
+}
+}
 
 } catch(err) {
 dbgErr('PEECHO', 'prepareForPrint:', err.message); notifyDev('error', 'PEECHO', String(err && err.message || err)); logActivity('peecho_error', String(err && err.message || err), 'error', 'PEECHO');
@@ -31784,6 +32298,7 @@ _convoClose(false);
 var log = document.getElementById('agpLog');
 if (log) log.innerHTML = '';
 _gethroHistory = hist;
+_agpChatMemFor = { hist: _gethroHistory, key: 'chat:' + e.id };
 var text = _agpChatText();
 _agpChat = { hist: _gethroHistory, id: e.id, pendingId: null, upd: e.updated_at || null, sig: text, verSig: text, title: e.title || '',
 userTitle: '', aiTitle: null, titledLen: _agpChatUserWords(_gethroHistory).length, savedAt: null, chain: _agpChat.chain, fails: 0 };
@@ -33410,6 +33925,63 @@ await _agpCallGethro();
 }
 
 
+
+
+
+
+
+var AGP_TROUBLE_REPLY = 'I had trouble with that \u2014 could you try again?';
+function _agpLooksRaw(t) {
+var s = String(t || '').trim();
+if (!s) return false;
+if (/^```/.test(s) || /^\x7b\s*"/.test(s) || /^\[\s*\x7b/.test(s)) return true;
+if (/"observation"\s*:/.test(s)) return true;
+return /"reply"\s*:/.test(s) && /"(action|memory_conversation)"\s*:/.test(s);
+}
+function _agpReadRaw(t) {
+var s = String(t || '').replace(/```(?:json)?/gi, '').trim();
+var objs = [], depth = 0, start = -1, inStr = false, esc = false;
+for (var i = 0; i < s.length; i++) {
+var c = s.charAt(i);
+if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+if (c === '"') { inStr = true; continue; }
+if (c === '{') { if (depth === 0) start = i; depth++; }
+else if (c === '}' && depth > 0) { depth--; if (depth === 0 && start >= 0) { objs.push(s.slice(start, i + 1)); start = -1; } }
+}
+var replies = [], action = null;
+objs.forEach(function(o) {
+try {
+var j = JSON.parse(o);
+if (j && typeof j.reply === 'string' && j.reply.trim()) replies.push(j.reply.trim());
+var a = j && j.action;
+if (Array.isArray(a)) a = a.filter(function(x) { return x && typeof x === 'object' && x.type; })[0] || null;
+if (!action && a && typeof a === 'object' && a.type) action = a;
+} catch (e) {}
+});
+if (!replies.length) {
+var m = /"reply"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(s);
+if (m) { try { var r = JSON.parse(m[1]); if (r && r.trim()) replies.push(r.trim()); } catch (e2) {} }
+}
+if (!replies.length) return null;
+return { reply: replies.join(' '), action: action };
+}
+function _agpSafeReply(parsed) {
+var out = (parsed && typeof parsed === 'object') ? Object.assign({}, parsed) : { reply: (typeof parsed === 'string' ? parsed : '') };
+if (Array.isArray(out.action)) out.action = out.action.filter(function(x) { return x && typeof x === 'object' && x.type; })[0] || null;
+var r = typeof out.reply === 'string' ? out.reply : (out.reply == null ? '' : String(out.reply));
+if (!_agpLooksRaw(r)) { out.reply = r; return out; }
+var got = _agpReadRaw(r);
+if (got && !_agpLooksRaw(got.reply)) {
+out.reply = got.reply;
+if (!out.action && got.action) out.action = got.action;
+logActivity('gethro_raw_reply', 'reply arrived as raw data; its reply text was used (' + r.length + ' chars)', 'warn', 'AGP');
+} else {
+out.reply = AGP_TROUBLE_REPLY;
+out.action = null;
+logActivity('gethro_raw_reply', 'reply arrived as raw data and could not be read; "try again" shown instead (' + r.length + ' chars)', 'warn', 'AGP');
+}
+return out;
+}
 async function _agpCallGethro() {
 _agpSending = true;
 _vqRefreshStatus();
@@ -33499,6 +34071,7 @@ memoryEntryTitle: memoryEntryTitle,
 memoryEntryText: memoryEntryText,
 });
 
+parsed = _agpSafeReply(parsed);
 var reply = (parsed.reply || 'I had trouble with that — could you try again?').trim();
 if (_vqT) _vqT.answer = Date.now();
 
@@ -35748,6 +36321,8 @@ logActivity('people_warn', 'labels: ' + String(e && e.message || e), 'warn', 'PE
 if (!_mpLabelWarned) { _mpLabelWarned = true; toast('Could not load relationship labels. Names are shown without them.', 5000); }
 }
 _mpDrawNodes(); _mpUpdateChip();
+
+try { if (_mpActiveTab === 'directory') mpDirRender(); } catch (eD) { logActivity('people_warn', 'directory redraw after labels: ' + String(eD && eD.message || eD).slice(0, 120), 'warn', 'PEOPLE'); }
 }
 
 function _mpTapPerson(id) {
@@ -38088,23 +38663,23 @@ d.innerHTML =
 '<button id="mpV2Close" style="background:none;border:none;font-size:1.3rem;cursor:pointer;color:var(--text-light);line-height:1">&#10005;</button></div>' +
 '<div id="mpV2AdoptNote" style="display:none;font-size:0.82rem;color:var(--text-light);margin:-8px 0 14px;line-height:1.45"></div>' +
 '<div id="mpV2RelWrap">' +
-'<label id="mpV2KindLbl" style="' + lb + '">Add a\u2026</label>' +
+'<label id="mpV2KindLbl" for="mpV2Kind" style="' + lb + '">Add a\u2026</label>' +
 '<select id="mpV2Kind" style="' + fs + '"></select>' +
-'<div id="mpV2AnchorWrap" style="display:none"><label id="mpV2AnchorLbl" style="' + lb + '">Related to</label><select id="mpV2Anchor" style="' + fs + '"></select></div>' +
-'<div id="mpV2FamWrap" style="display:none"><label id="mpV2FamLbl" style="' + lb + '"></label><select id="mpV2Fam" style="' + fs + '"></select></div>' +
-'<div id="mpV2CkWrap" style="display:none"><label style="' + lb + '">Relationship to the parent(s)</label><select id="mpV2ChildKind" style="' + fs + '"><option value="biological">Biological</option><option value="adopted">Adopted</option><option value="step">Step</option><option value="foster">Foster</option></select></div>' +
+'<div id="mpV2AnchorWrap" style="display:none"><label id="mpV2AnchorLbl" for="mpV2Anchor" style="' + lb + '">Related to</label><select id="mpV2Anchor" style="' + fs + '"></select></div>' +
+'<div id="mpV2FamWrap" style="display:none"><label id="mpV2FamLbl" for="mpV2Fam" style="' + lb + '"></label><select id="mpV2Fam" style="' + fs + '"></select></div>' +
+'<div id="mpV2CkWrap" style="display:none"><label for="mpV2ChildKind" style="' + lb + '">Relationship to the parent(s)</label><select id="mpV2ChildKind" style="' + fs + '"><option value="biological">Biological</option><option value="adopted">Adopted</option><option value="step">Step</option><option value="foster">Foster</option></select></div>' +
 '</div>' +
-'<label id="mpV2NameLbl" style="' + lb + '">Name <span style="color:var(--rose)">*</span></label>' +
+'<label id="mpV2NameLbl" for="mpV2Name" style="' + lb + '">Name <span style="color:var(--rose)">*</span></label>' +
 '<input id="mpV2Name" type="text" autocomplete="off" style="' + fs + '">' +
 '<div id="mpV2Matches" style="display:none;margin:-8px 0 14px;border:1px solid var(--border);border-radius:8px;overflow:hidden"></div>' +
 '<div id="mpV2LinkChip" style="display:none;margin:-8px 0 14px;padding:10px 12px;border:1px solid var(--gold);border-radius:8px;background:var(--surface);font-size:0.88rem;color:var(--text)"></div>' +
 '<div id="mpV2NewFields">' +
-'<label style="' + lb + '">Sex</label>' +
+'<label for="mpV2Sex" style="' + lb + '">Sex</label>' +
 '<select id="mpV2Sex" style="' + fs + '"><option value="">Not stated</option><option value="female">Female</option><option value="male">Male</option></select>' +
-'<label style="' + lb + '">Born <span style="text-transform:none;letter-spacing:0;font-weight:400">(optional, e.g. 1948 or 12 March 1948)</span></label>' +
+'<label for="mpV2Birth" style="' + lb + '">Born <span style="text-transform:none;letter-spacing:0;font-weight:400">(optional, e.g. 1948, about 1948 or 12 March 1948)</span></label>' +
 '<input id="mpV2Birth" type="text" autocomplete="off" style="' + fs + '">' +
 '<label style="display:flex;gap:8px;align-items:center;font-size:0.9rem;color:var(--text);margin-bottom:14px"><input id="mpV2Dec" type="checkbox"> No longer living</label>' +
-'<label style="' + lb + '">A few words about them <span style="text-transform:none;letter-spacing:0;font-weight:400">(optional)</span></label>' +
+'<label for="mpV2Bio" style="' + lb + '">A few words about them <span style="text-transform:none;letter-spacing:0;font-weight:400">(optional)</span></label>' +
 '<textarea id="mpV2Bio" rows="3" style="' + fs + ';resize:vertical;line-height:1.5"></textarea>' +
 '<label style="' + lb + '">Photo <span style="text-transform:none;letter-spacing:0;font-weight:400">(optional)</span></label>' +
 '<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">' +
@@ -38117,7 +38692,7 @@ d.innerHTML =
 '<div style="font-size:0.75rem;color:var(--text-light);margin:0 0 14px 24px">They will not appear at all on tree links you share.</div></div>' +
 '</div>' +
 '<div id="mpV2Rels" style="display:none;border-top:1px solid var(--border);padding-top:14px;margin-bottom:14px"></div>' +
-'<div id="mpV2Err" style="display:none;color:var(--rose);font-size:0.85rem;margin-bottom:10px"></div>' +
+'<div id="mpV2Err" role="alert" style="display:none;color:var(--rose);font-size:0.85rem;margin-bottom:10px"></div>' +
 '<div id="mpV2Dup" style="display:none;border:1px solid var(--gold);border-radius:8px;background:var(--surface);padding:12px;margin-bottom:12px;font-size:0.88rem;color:var(--text)"><div id="mpV2DupText" style="margin-bottom:10px"></div><div style="display:flex;gap:10px"><button type="button" id="mpV2DupNo" style="flex:1;padding:10px;background:var(--surface);border:1px solid var(--border);border-radius:8px;cursor:pointer;color:var(--text)">Cancel</button><button type="button" id="mpV2DupYes" style="flex:1.4;padding:10px;background:var(--gold);border:none;border-radius:8px;cursor:pointer;color:#fff;font-weight:700">Yes, a different person</button></div></div>' +
 '<div style="display:flex;gap:10px"><button id="mpV2Cancel" style="flex:1;padding:11px;background:var(--surface);border:1px solid var(--border);border-radius:8px;cursor:pointer;color:var(--text)">Cancel</button>' +
 '<button id="mpV2Later" style="display:none;flex:1.4;padding:11px;background:var(--surface);border:1px solid var(--gold);border-radius:8px;cursor:pointer;color:var(--gold-dark)">Connect later</button>' +
@@ -38134,6 +38709,10 @@ document.getElementById('mpV2DupNo').addEventListener('click', function() { docu
 document.getElementById('mpV2DupYes').addEventListener('click', function() { _mpV2DupOkKey = _mpV2AnchorId + '|' + _mpV2LinkId; document.getElementById('mpV2Dup').style.display = 'none'; _mpV2Save(); });
 document.getElementById('mpV2Kind').addEventListener('change', _mpV2KindChanged);
 document.getElementById('mpV2Name').addEventListener('input', _mpV2Suggest);
+
+
+document.getElementById('mpV2Name').addEventListener('input', function() { var er = document.getElementById('mpV2Err'); if (er && er.textContent === 'Please enter a name.' && this.value.trim()) { er.style.display = 'none'; er.textContent = ''; } });
+document.getElementById('mpV2Birth').addEventListener('input', function() { var er = document.getElementById('mpV2Err'); if (er && /^(Please enter Born|Born )/.test(er.textContent) && !_mpBirthCheck(this.value)) { er.style.display = 'none'; er.textContent = ''; } });
 document.getElementById('mpV2Anchor').addEventListener('change', function() { _mpV2AnchorId = this.value; _mpV2KindChanged(); });
 document.getElementById('mpV2PhotoBtn').addEventListener('click', function() { document.getElementById('mpV2PhotoFile').click(); });
 document.getElementById('mpV2PhotoFile').addEventListener('change', _mpV2PhotoPick);
@@ -38346,12 +38925,27 @@ function _mpAdoptSkip() { _mpAdoptAdvance(false); }
 
 
 
+
+
+
+function _mpBirthCheck(t) {
+var s = String(t || '').trim();
+if (!s) return '';
+if (s.length > 60) return 'Born is too long. Please enter a year or a date, for example 1948, about 1948 or 12 March 1948.';
+var now = new Date().getFullYear(), m = s.match(/\b(1[89][0-9]{2}|20[0-9]{2})s?\b/g);
+if (!m) return 'Please enter Born as a year or a date, for example 1948, about 1948 or 12 March 1948.';
+var ok = m.map(function(x) { return parseInt(x, 10); }).filter(function(y) { return y >= 1800 && y <= now; });
+if (!ok.length) return 'Born can\u2019t be later than ' + now + '. Please check the year.';
+return '';
+}
 async function _mpAdoptLater() {
 var ad = _mpV2Adopt; if (!ad || !_mpAdopt) return;
 var err = document.getElementById('mpV2Err'), btn = document.getElementById('mpV2Later');
 var name = (document.getElementById('mpV2Name').value || '').trim();
 err.style.display = 'none';
 if (!name) { err.textContent = 'Please enter a name.'; err.style.display = 'block'; return; }
+var _bErrA = ad.id ? '' : _mpBirthCheck(document.getElementById('mpV2Birth').value);
+if (_bErrA) { err.textContent = _bErrA; err.style.display = 'block'; return; }
 btn.disabled = true;
 try {
 if (ad.id) {
@@ -38837,6 +39431,7 @@ $('mpV2HideWrap').style.display = (person.bucket === 'family' || person.is_owner
 $('mpV2Name').value = person.name || '';
 $('mpV2Sex').value = person.sex || '';
 $('mpV2Birth').value = person.birth_text || (person.birth_year ? String(person.birth_year) : '');
+$('mpV2Birth').setAttribute('data-orig', $('mpV2Birth').value);
 $('mpV2Dec').checked = !!person.is_deceased;
 $('mpV2Bio').value = person.bio || '';
 $('mpV2Hide').checked = !!person.hide_from_share;
@@ -38868,7 +39463,7 @@ $('mpV2HideWrap').style.display = '';
 _mpV2FillKinds(!!_mpV2AnchorId, _mpV2Free && !_mpV2LinkOnly && !_mpV2Adopt);
 var kinds = Array.prototype.map.call($('mpV2Kind').options, function(o) { return o.value; });
 $('mpV2Kind').value = kinds.indexOf(defKind) >= 0 ? defKind : (kinds.indexOf('child') >= 0 ? 'child' : kinds[0]);
-$('mpV2Name').value = ''; $('mpV2Sex').value = ''; $('mpV2Birth').value = '';
+$('mpV2Name').value = ''; $('mpV2Sex').value = ''; $('mpV2Birth').value = ''; $('mpV2Birth').setAttribute('data-orig', '');
 $('mpV2Dec').checked = false; $('mpV2Bio').value = ''; $('mpV2Hide').checked = false;
 $('mpV2Save').textContent = _mpV2LinkOnly ? 'Link' : 'Add';
 _mpV2PhotoReset(null);
@@ -39030,12 +39625,13 @@ function _mpRemoveMsg(name, r) {
 var msg = name + ' is removed from your tree.';
 if (r.kept) {
 var why = [], k = r.kept_because || [], c = r.counts || {};
-if (k.indexOf('stories') >= 0) why.push('is in ' + c.stories + (c.stories === 1 ? ' story' : ' stories'));
-if (k.indexOf('photo') >= 0)   why.push('has a photo');
-if (k.indexOf('groups') >= 0)  why.push('is in ' + c.groups + (c.groups === 1 ? ' group' : ' groups'));
-if (k.indexOf('bio') >= 0)     why.push('has a bio');
-if (k.indexOf('notes') >= 0)   why.push('has notes');
-if (k.indexOf('label') >= 0)   why.push('has a relationship label');
+
+if (k.indexOf('stories') >= 0) why.push('are in ' + c.stories + (c.stories === 1 ? ' story' : ' stories'));
+if (k.indexOf('photo') >= 0)   why.push('have a photo');
+if (k.indexOf('groups') >= 0)  why.push('are in ' + c.groups + (c.groups === 1 ? ' group' : ' groups'));
+if (k.indexOf('bio') >= 0)     why.push('have a bio');
+if (k.indexOf('notes') >= 0)   why.push('have notes');
+if (k.indexOf('label') >= 0)   why.push('have a relationship label');
 msg += ' They stay in My People because they ' + _mpJoin(why) + '.';
 }
 if (r.cut_off) msg += ' ' + r.cut_off + (r.cut_off_count === 1 ? ' is' : ' are') + ' no longer joined to you.';
@@ -39163,6 +39759,8 @@ var _dup = null; try { _dup = _mpV2SameNameInTree(_mpV2AnchorId); } catch (e) { 
 if (_dup) { _mpV2ShowDup(_dup); return; }
 }
 var birthText = ($('mpV2Birth').value || '').trim();
+var _bErr = ((_mpV2LinkOnly && _mpV2Mode === 'add') || birthText === ($('mpV2Birth').getAttribute('data-orig') || '').trim()) ? '' : _mpBirthCheck(birthText);
+if (_bErr) { err.textContent = _bErr; err.style.display = 'block'; try { $('mpV2Birth').focus(); } catch (eF) { logActivity('people_warn', 'born focus: ' + String(eF && eF.message || eF).slice(0, 80), 'info', 'PEOPLE'); } return; }
 var ym = birthText.match(/\b(1[0-9]{3}|20[0-9]{2})\b/);
 var fields = {
 name: name,
@@ -40154,6 +40752,12 @@ document.getElementById('profileRelationship').value = userProfile.relationship 
 
 try { _vqSyncSettingsUi(); _ltRenderLookTiles(); renderVoicesSettingsSection(); } catch (eV) { logActivity('voice_setting_warn', 'profile sync: ' + String(eV && eV.message || eV), 'warn', 'AGP'); }
 document.getElementById('profileEditOverlay').style.display = 'flex';
+_navOvOpen('profile');
+}
+function closeEditProfile() {
+var o = document.getElementById('profileEditOverlay');
+if (o) o.style.display = 'none';
+_navOvClosed('profile');
 }
 
 var _profileEditMode = 'self';
@@ -40240,7 +40844,7 @@ userProfile.subjectMode  = subjectMode;
 userProfile.subjectName  = subjectName || null;
 userProfile.relationship = relationship || null;
 
-document.getElementById('profileEditOverlay').style.display = 'none';
+closeEditProfile();
 toast('Profile updated ✓');
 logActivity('profile_updated', fullName, 'info', 'PROFILE');
 if (document.getElementById('panel-dashboard').classList.contains('active')) renderDashboard();
@@ -43786,6 +44390,10 @@ var real = (entries || []).filter(function(e) { return !e.category || !e.categor
 
 
 
+
+
+
+
 real = _bookOrderSort(real);
 
 _bboEdits = {};
@@ -43980,19 +44588,15 @@ if (statusEl) statusEl.textContent = '';
 
 var failed = 0;
 var saved = 0;
+var _bboT0 = Date.now();
 
-for (var i = 0; i < ids.length; i++) {
-var id = ids[i];
-var patch = _bboEdits[id];
 
+
+
+var _bboNext = 0, _bboDone = 0, _bboTotal = ids.length;
+async function _bboSaveOne(id) {
+var patch = Object.assign({}, _bboEdits[id]);
 var row = document.querySelector('[data-entry-id="' + id + '"]');
-if (row) {
-var chapEl = row.querySelector('[data-field="chapter"]');
-var dateEl = row.querySelector('[data-field="date"]');
-if (chapEl && !('chapter' in patch)) patch.chapter = chapEl.value;
-if (dateEl && !('date' in patch)) patch.date = dateEl.value;
-}
-
 try {
 var res = await fetch(DB_URL + '?id=eq.' + id + '&user_id=eq.' + currentUser.id, {
 method: 'PATCH',
@@ -44002,11 +44606,13 @@ body: JSON.stringify(patch)
 if (res.ok) {
 
 var e = entries.find(function(x) { return x.id === id; });
+var _bboWas = e ? (e.chapter || null) : undefined;
 if (e) {
 if ('chapter' in patch) e.chapter = patch.chapter;
 if ('date' in patch) e.date = patch.date;
 if ('sort_order' in patch) e.sort_order = patch.sort_order;
 }
+if ('chapter' in patch) { try { await _photosFollow(id, patch.chapter || null, 'organise save', _bboWas); } catch (eF) { logActivity('photos_follow_failed', String(eF && eF.message || eF).slice(0, 120), 'warn', 'BULK'); } }
 if (row) Array.prototype.forEach.call(row.querySelectorAll('[data-orig]'), function(x) { x.setAttribute('data-orig', x.value); });
 delete _bboEdits[id];
 if (row) Array.prototype.forEach.call(row.querySelectorAll('.bbo-dirty'), function(x) { x.classList.remove('bbo-dirty'); });
@@ -44020,7 +44626,14 @@ logActivity('bulk_book_save_failed', 'entry ' + String(id).slice(0, 8) + ': HTTP
 failed++;
 dbgErr('BULK', 'PATCH error for entry ' + id + ': ' + err.message); notifyDev('error', 'BULK', String(err && err.message || err)); logActivity('bulk_error', String(err && err.message || err), 'error', 'BULK');
 }
+_bboDone++;
+if (saveBtn && _bboTotal > 6) saveBtn.textContent = 'Saving\u2026 ' + _bboDone + ' of ' + _bboTotal;
 }
+async function _bboWorker() { while (_bboNext < ids.length) { var id = ids[_bboNext++]; await _bboSaveOne(id); } }
+var _bboWorkers = [];
+for (var w = 0; w < Math.min(6, ids.length); w++) _bboWorkers.push(_bboWorker());
+await Promise.all(_bboWorkers);
+if (_bboTotal > 6) logActivity('bulk_book_save_timing', _bboTotal + ' memories in ' + Math.round((Date.now() - _bboT0) / 100) / 10 + ' s, 6 at a time', 'info', 'BULK');
 
 if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save All Changes'; }
 
@@ -44123,8 +44736,9 @@ syncStartBtn();
 
 on('themeBtn',      'click', toggleTheme);
 on('editProfileBtn',       'click', showEditProfile);
-on('profileEditCloseBtn',  'click', function() { document.getElementById('profileEditOverlay').style.display = 'none'; });
-on('profileEditCancelBtn', 'click', function() { document.getElementById('profileEditOverlay').style.display = 'none'; });
+on('profileEditCloseBtn',  'click', closeEditProfile);
+on('profileEditCancelBtn', 'click', closeEditProfile);
+document.addEventListener('keydown', function(ev) { var o = document.getElementById('profileEditOverlay'); if (ev.key === 'Escape' && o && o.style.display && o.style.display !== 'none') closeEditProfile(); });
 on('profileEditSaveBtn',   'click', saveProfileEdit);
 on('profileModeSelf',      'click', function() { _profileUpdateModeBtns('self'); });
 on('profileModeOther',     'click', function() { _profileUpdateModeBtns('other'); setTimeout(function() { var el = document.getElementById('profileSubjectName'); if (el) el.focus(); }, 100); });
@@ -44315,6 +44929,12 @@ on('memDetailsToggle', 'click', memToggleDetails);
 
 
 on('recTagChapter',   'change', function() { handleNewTagOption(this,'recTagChapterCustom'); });
+
+document.addEventListener('change', function(ev) {
+var t = ev.target;
+if (!t || t.tagName !== 'SELECT' || !t.id || t.id === 'recTagChapter' || !/_.+TagChapter$/.test(t.id)) return;
+if (document.getElementById(t.id + 'Custom')) handleNewTagOption(t, t.id + 'Custom');
+});
 on('recPhotoInput',   'change', function() { handleRecPhotos(this); });
 on('recPhotoCapture', 'change', function() { handleRecPhotos(this); });
 on('recAudioInput',   'change', function() { handleRecAudios(this); });
@@ -45543,10 +46163,10 @@ Permanently deletes your account <strong>and all data</strong> — every entry, 
 
 
 <div id="profileEditOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:2400;align-items:center;justify-content:center;padding:20px">
-<div style="background:var(--surface);border-radius:16px;padding:28px 24px;max-width:380px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,0.25);max-height:calc(100vh - 40px);overflow-y:auto;box-sizing:border-box">
-<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">
+<div style="background:var(--surface);border-radius:16px;padding:0 24px 28px;max-width:380px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,0.25);max-height:calc(100vh - 40px);overflow-y:auto;box-sizing:border-box">
+<div style="display:flex;align-items:center;justify-content:space-between;margin:0 -24px 20px;padding:22px 24px 10px;position:sticky;top:0;background:var(--surface);z-index:2;border-radius:16px 16px 0 0">
 <h3 style="font-family:'Playfair Display',serif;font-size:1.1rem;font-weight:700;color:var(--text);margin:0">Your profile</h3>
-<button id="profileEditCloseBtn" aria-label="Close" style="background:none;border:none;font-size:1.3rem;cursor:pointer;color:var(--text-light);line-height:1">✕</button>
+<button id="profileEditCloseBtn" aria-label="Close" style="background:none;border:none;font-size:1.3rem;cursor:pointer;color:var(--text);line-height:1;padding:4px 6px">✕</button>
 </div>
 <label style="font-size:0.72rem;letter-spacing:0.08em;text-transform:uppercase;color:var(--text-light);display:block;margin-bottom:5px">First name <span style="color:var(--rose)">*</span></label>
 <input id="profileEditFirstName" type="text" autocomplete="given-name"
