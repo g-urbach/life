@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en-AU">
 <head>
 <meta charset="UTF-8">
-<meta name="lifetold-version" content="v7.516">
+<meta name="lifetold-version" content="v7.518">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -6384,7 +6384,7 @@ Tap <strong style="color:white">Share</strong> &#11014; then <strong style="colo
 
 
 
-const APP_VERSION = 'v7.516';
+const APP_VERSION = 'v7.518';
 
 
 
@@ -17353,6 +17353,7 @@ return !!(_userHasTyped && _memTypedSinceOpen() && (_asEnough((document.getEleme
 
 
 function _memFreshOnTab() {
+if (_agpDockAllowed()) return;
 try {
 var pm = document.getElementById('panel-memories');
 if (!_asOwns()) return;
@@ -32610,6 +32611,13 @@ var e = entries.find(function(x) { return x.id === id; });
 if (!e || !currentUser) { toast('That chat is not in your memories any more, so there is nothing to carry on.'); logActivity('gethro_chat_continue_failed', 'memory not found', 'warn', 'GETHRO'); return; }
 if (!_memIsChatText(e.answer)) { toast('This memory is no longer a chat with Gethro, so there is nothing to carry on. Edit with Gethro works on it as a memory.', 6000); logActivity('gethro_chat_continue_failed', 'not chat text any more', 'info', 'GETHRO'); return; }
 logActivity('gethro_chat_continue_tapped', String(e.answer || '').length + ' chars', 'info', 'GETHRO');
+if (_agpDockAllowed()) {
+var _ccSaved = await _memSaveAllFirst('continue_chat');
+if (!_ccSaved.ok) { toast(_ccSaved.say, 7000); return; }
+logActivity('gethro_chat_continue_as_memory', 'laptop: opened in Add Memory to be written up as a memory', 'info', 'GETHRO');
+openEntryInMemories(id);
+return;
+}
 
 if (_agpChat.hist === _gethroHistory && _agpChat.id === id && _gethroHistory.length) { openAskGethro(true); logActivity('gethro_chat_continued', 'already open in the panel', 'info', 'GETHRO'); return; }
 
@@ -33604,7 +33612,8 @@ var seedCtx = memAnswer.slice(0, 8000);
 _convoStart('memory_entry', null);
 
 var _agpSeedRef = _agpMemRef(memTitle, memAnswer);
-setTimeout(function() { _agpSeedMemoryQuestion(firstName, seedCtx, memTitle || '', _agpSeedRef); }, 100);
+if (_agpDockOpen() && _memIsChatText(memAnswer) && _agpChatStoryOk()) setTimeout(function() { _agpChatToStoryThenSeed(firstName); }, 100);
+else setTimeout(function() { _agpSeedMemoryQuestion(firstName, seedCtx, memTitle || '', _agpSeedRef); }, 100);
 _agpSavedNoteRefresh();
 } else if (!_gethroHistory.length && !skipGreeting) {
 
@@ -33902,6 +33911,7 @@ var question = res.question;
 if (res.topic) agpRecordRecentTopic(res.topic);
 if (typingEl && typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
 _agpAppendGethro(question, null, { report: true, quote: _agpEditQuote(res.quote) });
+if (_agpDockOpen()) _agpMemMarkShow(!!_agpEdit.quote);
 _gethroHistory.push({ role: 'assistant', content: question });
 if (_agpIsBlankSession) _agpBlankSeedCount++;
 featTrackInterview();
@@ -34532,8 +34542,10 @@ if (_vqT) _vqT.answer = Date.now();
 
 if (typingEl && typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
 var _liveRes = _liveAsk ? _agpLiveApply(parsed) : null;
+if (_liveAsk) _liveRes = _agpLiveNothing(parsed, _liveRes);
 var _gDiv = _agpAppendGethro(reply, parsed.action || null, { report: !!parsed.reply, quote: _agpEditQuote(parsed.quote) });
-if (_liveRes) { _agpLiveTag(_gDiv, _liveRes); if (_liveRes.added || _liveRes.fixed || _agpEdit.quote) _agpMemMarkShow(true); }
+if (_liveRes) _agpLiveTag(_gDiv, _liveRes);
+if (_agpDockOpen()) _agpMemMarkShow(!!(_agpEdit.quote || (_liveRes && (_liveRes.added || _liveRes.fixed))));
 _gethroHistory.push({ role: 'assistant', content: reply });
 _convoAppendMessages(_gethroHistory);
 _agpChatAutosave('reply', { noVersion: true });
@@ -34855,7 +34867,7 @@ function _agpChatKept() { return _agpChatIsSaved() || _agpLiveWrote(); }
 function _agpLiveSkipChatSave(st, why) {
 if (_agpLive.hist !== st.hist || !_agpLive.on) return false;
 if (_agpLive.adds > 0) return true;
-return !/^(close|new_chat|tab:|hidden|edit_with_gethro)/.test(String(why || ''));
+return !/^(close|new_chat|tab:|hidden|edit_with_gethro|add_memory)/.test(String(why || ''));
 }
 function _agpLivePlaceholder() {
 var ta = document.getElementById('memAnswer');
@@ -34867,7 +34879,7 @@ if (ta.getAttribute('placeholder') !== want) ta.setAttribute('placeholder', want
 
 function _agpLiveApply(parsed) {
 var out = { added: 0, fixed: 0, titled: false };
-if (!parsed || !(parsed.memory_add || parsed.memory_fix || parsed.memory_title)) return out;
+if (!parsed || !(parsed.memory_add || parsed.memory_fix || parsed.memory_title)) { if (_agpLive.hist === _gethroHistory) _agpLive.marks = []; return out; }
 if (!_agpLiveEligible() || !_agpLiveOn()) {
 logActivity('gethro_live_skipped', 'written lines arrived but Add Memory is not beside the chat now, so nothing was written', 'info', 'GETHRO');
 return out;
@@ -34954,6 +34966,171 @@ var id = _memEditEntryId || (_as && _as.id) || null;
 if (!id) { logActivity('gethro_live_archive', 'the memory Gethro wrote is not saved yet, so the chat recording was not linked to it', 'warn', 'GETHRO'); return; }
 return _agpCommitConversation(cid, id).then(function() { logActivity('gethro_live_archive', 'chat recording linked to the memory Gethro wrote', 'info', 'GETHRO'); });
 }).catch(function(e) { logActivity('agp_archive_warn', 'link to the memory Gethro wrote: ' + String(e && e.message || e), 'warn', 'AGP_ARCHIVE'); });
+}
+
+
+
+
+
+
+function _agpLiveNothing(parsed, res) {
+try {
+if (!res || res.added || res.fixed || res.titled) return res;
+var why = (parsed && typeof parsed.live_note === 'string' && parsed.live_note) ? parsed.live_note.slice(0, 200) : 'no lines and no reason came back (an older GETHRO_PROXY?)';
+var last = '';
+for (var i = _gethroHistory.length - 1; i >= 0; i--) { if (_gethroHistory[i] && _gethroHistory[i].role === 'user') { last = String(_gethroHistory[i].content || '').trim(); break; } }
+last = last.replace(/\s*\[\u2026shortened[^\]]*\]\s*$/, '').trim();
+var words = (last.match(/\S+/g) || []).length;
+var ta = document.getElementById('memAnswer');
+if (ta && !String(ta.value || '').trim() && words >= 3 && last.length <= 1500 && !/\?\s*$/.test(last) && _agpLiveEligible() && _agpLiveOn()) {
+var r = _agpLiveApply({ memory_add: { text: last } });
+if (r.added) logActivity('gethro_live_first_words', 'no lines came back for the first answer (' + why + '), so their own words (' + words + ' words) started the memory', 'info', 'GETHRO');
+return r;
+}
+logActivity('gethro_live_nothing', why + '; their message had ' + words + ' word(s)', 'info', 'GETHRO');
+} catch (e) { logActivity('gethro_live_failed', 'no lines came back: ' + String(e && e.message || e).slice(0, 200), 'warn', 'GETHRO'); }
+return res;
+}
+
+
+
+
+
+
+function _agpChatStoryOk() { return !(_memEditEntryId && _agpInvite[_memEditEntryId] === 'kept'); }
+async function _agpChatToStory(why) {
+var res = { ok: false, say: '' };
+var ta = document.getElementById('memAnswer');
+var transcript = ((ta && ta.value) || '').trim(), id = _memEditEntryId, gen = _memFormGen;
+try {
+if (!ta || !_memIsChatText(transcript)) return res;
+logActivity('gethro_chat_story_started', why + ': ' + transcript.length + ' chars' + (id ? ', a saved memory' : ', not saved yet'), 'info', 'GETHRO');
+var data = await callGethro('consolidate', { mode: 'draft', sourceType: 'transcript', transcript: transcript });
+var story = String((data && data.merged) || '').trim();
+if (!story) throw new Error('Gethro sent back no text');
+if (gen !== _memFormGen || id !== _memEditEntryId || String(ta.value || '').trim() !== transcript) {
+logActivity('gethro_chat_story_stale', why + ': the memory changed while Gethro was writing it up, so nothing was changed', 'info', 'GETHRO');
+res.say = 'The memory changed while I was writing it up, so I left it as it is.';
+return res;
+}
+if (id) await _mvBeforeChangeForm('gethroEdit');
+ta.value = story;
+_userHasTyped = true;
+ta.dispatchEvent(new Event('input', { bubbles: true }));
+_memChatStoryRefresh();
+_agpLivePlaceholder();
+_agpUpdateSaveBar();
+var saved = true;
+try { saved = await memAutosaveFlush(6000); } catch (eF) { saved = false; }
+if (saved === false) logActivity('gethro_chat_story_save_held', why + ': written up in the box; the save waits and retries by itself (' + (navigator.onLine === false ? 'offline' : 'not saved yet') + ')', 'warn', 'GETHRO');
+logActivity('gethro_chat_story_written', why + ': ' + story.length + ' chars in place of the chat (' + transcript.length + '); the chat is kept in Earlier versions' + (data && data.partsKept ? ', ' + data.partsKept + ' part(s) kept in their own words' : ''), 'info', 'GETHRO');
+toast('Gethro wrote your chat up as a memory. The chat itself is kept in Earlier versions.', 6000);
+res.ok = true;
+} catch (e) {
+var m = String(e && e.message || e).slice(0, 160);
+logActivity('gethro_chat_story_failed', why + ': ' + m, 'error', 'GETHRO');
+notifyDev('error', 'GETHRO', 'Writing a saved chat up as a memory failed: ' + m);
+res.say = 'I couldn\u2019t write our chat up as a memory just now (' + m.slice(0, 80) + '). It\u2019s safe as it is, and we can keep talking about it.';
+}
+return res;
+}
+async function _agpChatToStoryThenSeed(firstName) {
+_agpAppendGethro('I\u2019m writing our chat up as your memory on the left first, so I can keep adding to it as we talk.', null);
+var r = await _agpChatToStory('Gethro opened on a saved chat');
+if (!r.ok && r.say) _agpAppendGethro(r.say, null);
+var t = ((document.getElementById('memTitle') || {}).value || ''), a = ((document.getElementById('memAnswer') || {}).value || '');
+_agpEditSet(!!a.trim());
+_agpSeedMemoryQuestion(firstName, a.slice(0, 8000), t, _agpMemRef(t, a));
+}
+
+
+
+
+
+
+function _memBoxKept() {
+try {
+if (recPhotos.some(function(p) { return !p.entryId; }) || recAudios.some(function(a) { return !a.entryId; })) return false;
+if (_stagedVoiceArchives.some(function(t) { return t._st !== 'done'; })) return false;
+if (_asOwns()) return _asIsSafe();
+if (_memEditEntryId) return _asOldSafe();
+return !(((document.getElementById('memAnswer') || {}).value || '').trim() || ((document.getElementById('memTitle') || {}).value || '').trim());
+} catch (e) { logActivity('mem_fresh_failed', 'check: ' + String(e && e.message || e).slice(0, 160), 'warn', 'MEM'); return false; }
+}
+
+async function _memSaveAllFirst(why) {
+var res = { ok: true, say: '' };
+var ta = document.getElementById('memAnswer'), ti = document.getElementById('memTitle');
+var hasBox = !!(((ta && ta.value) || '').trim() || ((ti && ti.value) || '').trim() || _memEditEntryId || recPhotos.length || recAudios.length);
+if (hasBox) {
+try { await memAutosaveFlush(6000, 6000); } catch (eF) { logActivity('mem_fresh_failed', why + ': saving the memory: ' + String(eF && eF.message || eF).slice(0, 160), 'warn', 'MEM'); }
+if (!_memBoxKept()) {
+var owned = _asOwns() || !!_memEditEntryId;
+res.ok = false;
+res.say = navigator.onLine === false ? 'You\u2019re offline, so the memory on screen isn\u2019t saved yet. I left it there; it saves by itself when you\u2019re back online.'
+: (owned ? 'The memory on screen isn\u2019t saved yet, so I left it there. It saves by itself in a moment; then tap Add Memory again.'
+: 'The words on screen are too few to save on their own yet, so I left them there. Add a few more, or clear them, then tap Add Memory again.');
+logActivity('mem_fresh_held', why + ': the memory on screen is not saved (' + (navigator.onLine === false ? 'offline' : (owned ? 'save waiting' : 'too short to save')) + '), so it stays', 'warn', 'MEM');
+return res;
+}
+}
+if (_agpHasUnsavedTalk() && !_agpLiveWrote() && !_agpChatIsSaved()) {
+try { await _mvWait(_agpChatAutosave('add_memory', { force: true }), 8000); } catch (eC) { logActivity('gethro_chat_autosave_failed', why + ': ' + String(eC && eC.message || eC).slice(0, 160), 'warn', 'GETHRO'); }
+if (!_agpChatIsSaved()) {
+res.ok = false;
+res.say = 'Your chat with Gethro couldn\u2019t be saved because ' + _agpSaveWhyNot() + ', so I left everything as it is. Try again in a moment.';
+logActivity('mem_fresh_held', why + ': the chat could not be saved (' + _agpSaveWhyNot() + '), so it stays (' + _agpUserWordCount() + ' words)', 'warn', 'MEM');
+return res;
+}
+}
+return res;
+}
+var _memFreshBusy = false;
+async function _memFreshDock(why) {
+var pm = document.getElementById('panel-memories');
+if (!pm || !pm.classList.contains('active') || _memFreshBusy) return;
+var ta = document.getElementById('memAnswer'), ti = document.getElementById('memTitle');
+var hasBox = !!(((ta && ta.value) || '').trim() || ((ti && ti.value) || '').trim() || _memEditEntryId || recPhotos.length || recAudios.length);
+var hasTalk = _agpHasUnsavedTalk();
+if (!hasBox && !hasTalk && !_agpEdit.on) { logActivity('mem_fresh', why + ': already a new memory and a new chat', 'info', 'MEM'); return; }
+if (_agpSending) { toast('Gethro is still answering. Tap Add Memory again in a moment for a new memory.', 5000); logActivity('mem_fresh_held', why + ': Gethro was answering, so nothing changed', 'info', 'MEM'); return; }
+_memFreshBusy = true;
+try {
+var saved = await _memSaveAllFirst('add_memory');
+if (!saved.ok) { toast(saved.say, 7000); return; }
+if (!pm.classList.contains('active')) { logActivity('mem_fresh', why + ': saved, but Add Memory was left meanwhile, so the box was not cleared', 'info', 'MEM'); return; }
+var wrote = _agpLiveWrote(), panelOpen = _agpDockOpen();
+var chatWhere = !hasTalk ? '' : (wrote ? 'in the memory Gethro wrote' : 'as \u201c' + String(_agpChat.title || '').slice(0, 60) + '\u201d');
+var boxTitle = ((ti && ti.value) || '').trim().slice(0, 60);
+_agpStopMic();
+gethroStopSpeaking('add_memory');
+if (_gethroHistory.length) {
+if (wrote) {
+var cid = _agpConversationId, mid = _memEditEntryId || (_as && _as.id) || null;
+_agpConversationId = null;
+if (cid && mid) _agpCommitConversation(cid, mid).then(function() { logActivity('gethro_live_archive', 'chat recording linked to the memory Gethro wrote (Add Memory)', 'info', 'GETHRO'); })
+.catch(function(eA) { logActivity('agp_archive_warn', 'link to the memory Gethro wrote (Add Memory): ' + String(eA && eA.message || eA), 'warn', 'AGP_ARCHIVE'); });
+} else _agpEndConversationArchive();
+_convoClose(wrote);
+}
+_gethroHistory = [];
+_agpPendingMemoryConvo = false;
+_agpMemoryMode = false;
+var log = document.getElementById('agpLog');
+if (log) log.innerHTML = '';
+_agpEditSet(false);
+memResetForm();
+_agpUpdateSaveBar();
+_agpLivePlaceholder();
+_agpSavedNoteRefresh();
+logActivity('mem_fresh', why + ': a new memory and a new chat' + (hasBox ? '; the last memory is saved' + (boxTitle ? ' ("' + boxTitle + '")' : '') : '') + (chatWhere ? '; the last chat is kept ' + chatWhere : ''), 'info', 'MEM');
+if (panelOpen) openAskGethro(false);
+} catch (e) {
+var m = String(e && e.message || e).slice(0, 160);
+logActivity('mem_fresh_failed', why + ': ' + m, 'error', 'MEM');
+notifyDev('error', 'MEM', 'Add Memory could not start a new memory: ' + m);
+toast('Add Memory couldn\u2019t start a new memory just now (' + m.slice(0, 80) + '). Your last memory is still on screen.', 6000);
+} finally { _memFreshBusy = false; }
 }
 
 
@@ -35255,7 +35432,7 @@ div.appendChild(btn);
 if (opts && opts.report) div.appendChild(ltReportRow('gethro_reply', text, 'ask_gethro'));
 log.appendChild(div);
 log.scrollTop = log.scrollHeight;
-if (_agpEdit.on && !(opts && opts.quote)) { _agpEdit.quote = ''; _agpEditRender(); }
+if (_agpEdit.on && !(opts && opts.quote)) { _agpEdit.quote = ''; _agpEditRender(); if (document.getElementById('memQuoteLayer')) _agpMemMarkShow(false); }
 return div;
 }
 
@@ -45516,7 +45693,7 @@ on('tagManagerDoneBtn','click',  closeTagManager);
 
 
 on('navDashboard','click', function() { showPanel('dashboard', this, 0); });
-on('navMemories', 'click', function() { _memFreshOnTab(); showPanel('memories', this, 1); });
+on('navMemories', 'click', function() { _memFreshOnTab(); showPanel('memories', this, 1); if (_agpDockAllowed()) _memFreshDock('Add Memory tab'); });
 on('navEntries',  'click', function() { _entriesTypeFilter=null;_entriesPersonFilter=null;showPanel('entries', this, 2); });
 on('navStory',    'click', function() { showPanel('story', this, 3); });
 on('navHelp',     'click', function() { showPanel('help', this, 4); });
@@ -45524,7 +45701,7 @@ on('navPeople',   'click', function() { showPanel('people', this, 5); });
 
 
 on('tab-0','click', function() { showPanel('dashboard', null, 0); });
-on('tab-1','click', function() { _memFreshOnTab(); showPanel('memories', null, 1); });
+on('tab-1','click', function() { _memFreshOnTab(); showPanel('memories', null, 1); if (_agpDockAllowed()) _memFreshDock('Add Memory tab'); });
 on('tab-2','click', function() { _entriesTypeFilter=null;_entriesPersonFilter=null;showPanel('entries', null, 2); });
 on('tab-3','click', function() { showPanel('story', null, 3); });
 on('tab-4','click', function() { showPanel('help', null, 4); });
